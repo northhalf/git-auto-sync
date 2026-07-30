@@ -369,3 +369,76 @@ func TestRestartPropagatesStartError(t *testing.T) {
 		t.Fatal("Restart err = nil, want an error")
 	}
 }
+
+// recordingAutostart counts AfterInstall and BeforeUninstall calls so Service lifecycle tests can
+// assert the hooks fire without depending on a real service manager.
+type recordingAutostart struct {
+	afterInstall    int
+	beforeUninstall int
+}
+
+func (r *recordingAutostart) AfterInstall() error    { r.afterInstall++; return nil }
+func (r *recordingAutostart) BeforeUninstall() error { r.beforeUninstall++; return nil }
+
+// @description    Verifies EnsureRunning runs the autostart hook after a fresh install.
+//
+// @param           t  "test handle used for assertions"
+func TestEnsureRunningRepairsAutostartOnInstall(t *testing.T) {
+	rec := &recordingAutostart{}
+	srv := Service{
+		backend:   &fakeService{statusErr: errors.New("the service is not installed")},
+		autostart: rec,
+	}
+
+	if err := srv.EnsureRunning(); err != nil {
+		t.Fatalf("EnsureRunning = %v, want nil", err)
+	}
+	if rec.afterInstall != 1 {
+		t.Fatalf("afterInstall = %d, want 1", rec.afterInstall)
+	}
+}
+
+// @description    Verifies EnsureRunning repairs autostart for an already-installed stopped service.
+//
+// @param           t  "test handle used for assertions"
+func TestEnsureRunningRepairsAutostartOnStoppedService(t *testing.T) {
+	rec := &recordingAutostart{}
+	srv := Service{backend: &fakeService{status: service.StatusStopped}, autostart: rec}
+
+	if err := srv.EnsureRunning(); err != nil {
+		t.Fatalf("EnsureRunning = %v, want nil", err)
+	}
+	if rec.afterInstall != 1 {
+		t.Fatalf("afterInstall = %d, want 1", rec.afterInstall)
+	}
+}
+
+// @description    Verifies EnsureRunning repairs autostart even for a running service.
+//
+// @param           t  "test handle used for assertions"
+func TestEnsureRunningRepairsAutostartOnRunningService(t *testing.T) {
+	rec := &recordingAutostart{}
+	srv := Service{backend: &fakeService{status: service.StatusRunning}, autostart: rec}
+
+	if err := srv.EnsureRunning(); err != nil {
+		t.Fatalf("EnsureRunning = %v, want nil", err)
+	}
+	if rec.afterInstall != 1 {
+		t.Fatalf("afterInstall = %d, want 1", rec.afterInstall)
+	}
+}
+
+// @description    Verifies Disable runs the autostart uninstall hook before uninstalling.
+//
+// @param           t  "test handle used for assertions"
+func TestDisableTriggersAutostartBeforeUninstall(t *testing.T) {
+	rec := &recordingAutostart{}
+	srv := Service{backend: &fakeService{status: service.StatusStopped}, autostart: rec}
+
+	if err := srv.Disable(); err != nil {
+		t.Fatalf("Disable = %v, want nil", err)
+	}
+	if rec.beforeUninstall != 1 {
+		t.Fatalf("beforeUninstall = %d, want 1", rec.beforeUninstall)
+	}
+}

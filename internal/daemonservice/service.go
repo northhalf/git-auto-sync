@@ -22,8 +22,17 @@ type serviceBackend interface {
 	Stop() error
 }
 
+// autostartHooks repairs platform-specific autostart defects after install and before uninstall.
+// On Linux systemd user services it re-binds the unit to default.target and enables lingering so
+// the daemon starts at WSL boot; on other platforms the no-op implementation does nothing.
+type autostartHooks interface {
+	AfterInstall() error
+	BeforeUninstall() error
+}
+
 type Service struct {
-	backend serviceBackend
+	backend   serviceBackend
+	autostart autostartHooks
 }
 
 // isNotInstalled reports whether err is the kardianos not-installed error. kardianos signals a
@@ -48,7 +57,7 @@ func NewServiceWithDaemon(daemon service.Interface) (Service, error) {
 	if err != nil {
 		return Service{}, err
 	}
-	return Service{backend: b}, nil
+	return Service{backend: b, autostart: newAutostartHooks()}, nil
 }
 
 // @description    Collects the Windows user profile environment for the service process.
@@ -89,9 +98,12 @@ func windowsUserEnvVars() map[string]string {
 //
 // EnsureRunning starts the daemon when it is installed but stopped, and installs and starts it
 // when it is not installed. When installation reports an existing init entry, it attempts an
-// uninstall and reinstall but ignores errors from those recovery operations. When the service is
-// already running, it does nothing so that a running daemon picks up configuration changes through
-// its reload poller instead of being restarted.
+// uninstall and reinstall but ignores errors from those recovery operations. After a successful
+// install, and for an already-installed service, it runs the platform autostart hooks so a
+// pre-existing install with broken autostart (such as kardianos's dead multi-user.target wanted-by
+// on a systemd user service) is repaired on the next run. When the service is already running, it
+// still repairs autostart but leaves the running daemon untouched so it picks up configuration
+// changes through its reload poller instead of being restarted.
 //
 // @return          error  "nil on success or when already running, or an error querying, installing, or starting the service"
 func (srv Service) EnsureRunning() error {
@@ -105,16 +117,22 @@ func (srv Service) EnsureRunning() error {
 			if strings.Contains(err.Error(), "Init already exists") {
 				slog.Info("service init entry already exists; reinstalling git-auto-sync-daemon")
 				_ = srv.backend.Uninstall()
-				_ = srv.backend.Install()
+				if installErr := srv.backend.Install(); installErr == nil {
+					srv.applyAutostart()
+				}
 			} else {
 				return err
 			}
 		} else {
 			logStep("Installing git-auto-sync as a daemon")
+			srv.applyAutostart()
 		}
 		logStep("Starting git-auto-sync-daemon")
 		return srv.backend.Start()
 	}
+
+	// Installed: repair autostart idempotently so a stale install is fixed on the next run too.
+	srv.applyAutostart()
 
 	if status == service.StatusRunning {
 		return nil
@@ -122,6 +140,20 @@ func (srv Service) EnsureRunning() error {
 
 	logStep("Starting git-auto-sync-daemon")
 	return srv.backend.Start()
+}
+
+// @description    Applies the platform autostart hooks best-effort.
+//
+// applyAutostart runs AfterInstall when hooks are present. It swallows errors and never blocks the
+// caller, because autostart is an enhancement: a failed repair still leaves the daemon startable.
+// The nil guard lets tests construct Service without hooks.
+func (srv Service) applyAutostart() {
+	if srv.autostart == nil {
+		return
+	}
+	if err := srv.autostart.AfterInstall(); err != nil {
+		slog.Debug("autostart hook failed", "error", err)
+	}
 }
 
 // @description    Stops the daemon service without uninstalling it.
@@ -166,9 +198,11 @@ func (srv Service) Restart() error {
 // @description    Disable stops and uninstalls the daemon user service.
 //
 // Disable is idempotent: it queries the service status first and only stops a running service, so
-// calling it on an already-stopped service does not surface a stop error. A not-installed service is
-// treated as already disabled and returns nil, so removing the last monitored repository or running
-// the uninstall command on a service that was already removed both succeed.
+// calling it on an already-stopped service does not surface a stop error. Before uninstalling it
+// runs the platform autostart hooks' BeforeUninstall step so autostart wiring added at install
+// time is removed alongside the service. A not-installed service is treated as already disabled
+// and returns nil, so removing the last monitored repository or running the uninstall command on a
+// service that was already removed both succeed.
 //
 // @return          error  "nil on success or when not installed, or an error stopping or uninstalling the service"
 func (srv Service) Disable() error {
@@ -188,6 +222,11 @@ func (srv Service) Disable() error {
 	}
 
 	logStep("Uninstalling git-auto-sync as a daemon")
+	if srv.autostart != nil {
+		if err := srv.autostart.BeforeUninstall(); err != nil {
+			slog.Debug("autostart uninstall hook failed", "error", err)
+		}
+	}
 	if err := srv.backend.Uninstall(); err != nil {
 		return err
 	}
