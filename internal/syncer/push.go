@@ -8,8 +8,9 @@ import (
 
 // @description    Pushes to the configured upstream.
 //
-// push runs git push with the configured upstream remote and upstream branch as arguments, or
-// logs a skip without running Git when either is unset. It never logs the remote URL.
+// push runs git push with an explicit HEAD:refs/heads/<upstream> refspec so a local branch whose
+// name differs from its configured upstream branch pushes cleanly. It skips repositories without a
+// configured upstream or tracking a local branch (remote "."). It never logs the remote URL.
 //
 // @param           logger      "repository-scoped logger"
 //
@@ -30,7 +31,12 @@ func push(logger *slog.Logger, repoConfig config.RepoConfig) error {
 		return nil
 	}
 
-	if _, err := gitCommand(logger, repoConfig, []string{"push", bi.UpstreamRemote, bi.UpstreamBranch}); err != nil {
+	if bi.UpstreamRemote == "." {
+		logger.Info("push skipped", "reason", "local upstream", "branch", bi.UpstreamBranch)
+		return nil
+	}
+
+	if _, err := gitCommand(logger, repoConfig, []string{"push", bi.UpstreamRemote, "HEAD:refs/heads/" + bi.UpstreamBranch}); err != nil {
 		logger.Error("push failed", "remote", bi.UpstreamRemote, "branch", bi.UpstreamBranch, "error", err)
 		return err
 	}

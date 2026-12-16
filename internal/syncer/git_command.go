@@ -92,7 +92,9 @@ func gitCommand(logger *slog.Logger, repoConfig config.RepoConfig, args []string
 //
 // buildGitEnv inherits the full parent environment so Git receives SSH_AUTH_SOCK, PATH,
 // XDG_CONFIG_HOME, GIT_* and any other variable it relies on, then layers explicit per-repo
-// entries on top so configured values override inherited ones. Entries are sorted for stable
+// entries on top so configured values override inherited ones. On Windows, overriding HOME
+// without an explicit USERPROFILE also mirrors HOME into USERPROFILE because native Windows Git
+// checks USERPROFILE/.gitconfig when resolving the user profile. Entries are sorted for stable
 // command-error output.
 //
 // @param           repoConfig  "repository configuration containing explicit environment entries"
@@ -100,8 +102,16 @@ func gitCommand(logger *slog.Logger, repoConfig config.RepoConfig, args []string
 // @return          []string    "environment entries for the Git subprocess"
 func buildGitEnv(repoConfig config.RepoConfig) []string {
 	env := envMapFromSlice(os.Environ())
-	for k, v := range envMapFromSlice(repoConfig.Env) {
+	repoEnv := envMapFromSlice(repoConfig.Env)
+	for k, v := range repoEnv {
 		env[k] = v
+	}
+	if runtime.GOOS == "windows" {
+		if _, hasProfile := repoEnv["USERPROFILE"]; !hasProfile {
+			if home, hasHome := repoEnv["HOME"]; hasHome && home != "" {
+				env["USERPROFILE"] = home
+			}
+		}
 	}
 
 	out := make([]string, 0, len(env))

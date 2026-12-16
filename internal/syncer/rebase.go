@@ -38,7 +38,7 @@ func rebase(logger *slog.Logger, repoConfig config.RepoConfig) error {
 		return nil
 	}
 
-	_, rebaseErr := gitCommand(logger, repoConfig, []string{"rebase", bi.UpstreamRemote + "/" + bi.UpstreamBranch})
+	_, rebaseErr := gitCommand(logger, repoConfig, []string{"rebase", bi.upstreamRef()})
 	if rebaseErr != nil {
 		rebaseInProgress, err := isRebasing(repoPath)
 		if err != nil {

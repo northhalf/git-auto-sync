@@ -18,6 +18,19 @@ func (bi branchInfo) hasUpstream() bool {
 	return bi.UpstreamRemote != "" && bi.UpstreamBranch != ""
 }
 
+// @description    Returns the Git revision reference for the configured upstream branch.
+//
+// upstreamRef returns the local branch name directly when tracking a local branch (remote "."),
+// and "<remote>/<branch>" for a remote-tracking upstream.
+//
+// @return          string  "Git ref name passed to rev-parse, merge-base, and rebase"
+func (bi branchInfo) upstreamRef() string {
+	if bi.UpstreamRemote == "." {
+		return bi.UpstreamBranch
+	}
+	return bi.UpstreamRemote + "/" + bi.UpstreamBranch
+}
+
 // @description    Reads current branch and upstream details.
 //
 // readBranchInfo reads the current branch and its configured upstream remote and branch,

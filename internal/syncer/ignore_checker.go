@@ -292,6 +292,9 @@ func isEmptyFile(filePath string) (bool, error) {
 		}
 		return false, err
 	}
+	if stat.IsDir() {
+		return false, nil
+	}
 
 	return stat.Size() == 0, nil
 }

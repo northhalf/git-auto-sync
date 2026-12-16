@@ -54,7 +54,9 @@ func PrepareMultiFixtures(t *testing.T, name string, deps []string) config.RepoC
 // @description    Rewrites fixture remote paths.
 //
 // FixFixtureGitConfig rewrites every $TESTDATA$ placeholder in a fixture repository's Git config
-// to the temporary testdata path so its remotes use the copied fixtures.
+// to the temporary testdata path so its remotes use the copied fixtures. On Windows, drive-letter
+// paths are normalized to forward slashes with a leading slash so file://$TESTDATA$/... produces a
+// valid RFC 8089 file URI without backslash escape sequences.
 //
 // @param           t              "test handle used for file-operation assertions"
 //
@@ -69,7 +71,11 @@ func FixFixtureGitConfig(t *testing.T, newRepoPath string, testDataPath string) 
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	output := bytes.ReplaceAll(input, []byte("$TESTDATA$"), []byte(testDataPath))
+	slashed := filepath.ToSlash(testDataPath)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	output := bytes.ReplaceAll(input, []byte("$TESTDATA$"), []byte(slashed))
 
 	err = os.WriteFile(gitConfigFilePath, output, 0666)
 	if err != nil {

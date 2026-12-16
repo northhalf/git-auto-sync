@@ -123,3 +123,54 @@ func Test_ResolveUpstreamState_NoUpstream(t *testing.T) {
 		t.Fatalf("got %v, want %v", state, upstreamStateNone)
 	}
 }
+
+// @description    Verifies synchronization state resolution for a local upstream branch.
+//
+// Test_ResolveUpstreamState_LocalUpstream configures a branch whose upstream remote is "." and
+// verifies resolveUpstreamState resolves the local branch reference without prepending "./".
+//
+// @param           t  "test handle used for repository setup and state assertion"
+func Test_ResolveUpstreamState_LocalUpstream(t *testing.T) {
+	repoPath := t.TempDir()
+	mustGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+	}
+
+	mustGit("init", repoPath)
+	mustGit("-C", repoPath, "config", "user.email", "test@example.com")
+	mustGit("-C", repoPath, "config", "user.name", "Git Auto Sync Tests")
+	mustGit("-C", repoPath, "checkout", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repoPath, "file.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit("-C", repoPath, "add", "file.txt")
+	mustGit("-C", repoPath, "commit", "-m", "v1")
+
+	mustGit("-C", repoPath, "checkout", "-b", "topic")
+	if err := os.WriteFile(filepath.Join(repoPath, "file.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit("-C", repoPath, "add", "file.txt")
+	mustGit("-C", repoPath, "commit", "-m", "v2")
+
+	mustGit("-C", repoPath, "checkout", "main")
+	mustGit("-C", repoPath, "config", "branch.main.remote", ".")
+	mustGit("-C", repoPath, "config", "branch.main.merge", "refs/heads/topic")
+
+	cfg, err := config.NewRepoConfig(repoPath)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	state, err := resolveUpstreamState(slog.Default(), cfg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if state != upstreamStateUpstreamAhead {
+		t.Fatalf("got %v, want %v", state, upstreamStateUpstreamAhead)
+	}
+}

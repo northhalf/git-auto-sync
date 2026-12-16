@@ -54,7 +54,7 @@ func resolveUpstreamState(logger *slog.Logger, repoConfig config.RepoConfig) (up
 		return upstreamStateNone, nil
 	}
 
-	ref := bi.UpstreamRemote + "/" + bi.UpstreamBranch
+	ref := bi.upstreamRef()
 
 	revOut, err := gitCommand(logger, repoConfig, []string{"rev-parse", "HEAD", ref})
 	if err != nil {

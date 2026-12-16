@@ -20,8 +20,12 @@ func TestEnsureGitAuthor_LocalConfig(t *testing.T) {
 		t.Fatalf("create home: %v", err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("GIT_CONFIG_GLOBAL", "")
+	if err := os.Unsetenv("GIT_CONFIG_GLOBAL"); err != nil {
+		t.Fatalf("unset GIT_CONFIG_GLOBAL: %v", err)
+	}
 
 	repoPath := filepath.Join(tmp, "repo")
 
@@ -50,8 +54,12 @@ func TestEnsureGitAuthor_GlobalConfig(t *testing.T) {
 		t.Fatalf("create home: %v", err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("GIT_CONFIG_GLOBAL", "")
+	if err := os.Unsetenv("GIT_CONFIG_GLOBAL"); err != nil {
+		t.Fatalf("unset GIT_CONFIG_GLOBAL: %v", err)
+	}
 
 	repoPath := filepath.Join(tmp, "repo")
 	if _, err := git.PlainInit(repoPath, false); err != nil {
@@ -77,8 +85,12 @@ func TestEnsureGitAuthor_EnvOverride(t *testing.T) {
 		t.Fatalf("create home: %v", err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("GIT_CONFIG_GLOBAL", "")
+	if err := os.Unsetenv("GIT_CONFIG_GLOBAL"); err != nil {
+		t.Fatalf("unset GIT_CONFIG_GLOBAL: %v", err)
+	}
 
 	altHome := filepath.Join(tmp, "althome")
 	if err := os.MkdirAll(altHome, 0o755); err != nil {
@@ -115,8 +127,12 @@ func TestEnsureGitAuthor_MissingAuthor(t *testing.T) {
 		t.Fatalf("create home: %v", err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("GIT_CONFIG_GLOBAL", "")
+	if err := os.Unsetenv("GIT_CONFIG_GLOBAL"); err != nil {
+		t.Fatalf("unset GIT_CONFIG_GLOBAL: %v", err)
+	}
 
 	if out, err := runGit(t, tmp, "config", "--system", "user.email"); err == nil && strings.TrimSpace(out) != "" {
 		t.Skip("system git config has user.email")
@@ -127,7 +143,10 @@ func TestEnsureGitAuthor_MissingAuthor(t *testing.T) {
 		t.Fatalf("init repo: %v", err)
 	}
 
-	err := ensureGitAuthor(slog.Default(), config.RepoConfig{RepoPath: repoPath})
+	err := ensureGitAuthor(slog.Default(), config.RepoConfig{
+		RepoPath: repoPath,
+		Env:      []string{"GIT_CONFIG_NOSYSTEM=1"},
+	})
 	if !errors.Is(err, errNoGitAuthorEmail) {
 		t.Fatalf("expected errNoGitAuthorEmail, got %v", err)
 	}

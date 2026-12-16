@@ -2,10 +2,14 @@ package syncer
 
 import (
 	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/northhalf/git-auto-sync/internal/config"
 )
 
 // @description    Verifies a rebase with no new commits.
@@ -161,5 +165,67 @@ func Test_RebaseBothCommitsConflict(t *testing.T) {
 
 	if newHead.Hash() != origHead.Hash() {
 		t.Errorf("assertion failed: newHead.Hash() == origHead.Hash()")
+	}
+}
+
+// @description    Verifies rebase onto a local branch upstream (remote ".").
+//
+// Test_RebaseLocalUpstream configures a branch whose upstream remote is "." and confirms rebase()
+// advances it onto the local upstream branch without passing an invalid "./<branch>" ref.
+//
+// @param           t  "test handle used for repository setup and Git assertions"
+func Test_RebaseLocalUpstream(t *testing.T) {
+	repoPath := t.TempDir()
+	mustGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+	}
+
+	mustGit("init", repoPath)
+	mustGit("-C", repoPath, "config", "user.email", "test@example.com")
+	mustGit("-C", repoPath, "config", "user.name", "Git Auto Sync Tests")
+	mustGit("-C", repoPath, "checkout", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repoPath, "file.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit("-C", repoPath, "add", "file.txt")
+	mustGit("-C", repoPath, "commit", "-m", "v1")
+
+	mustGit("-C", repoPath, "checkout", "-b", "topic")
+	if err := os.WriteFile(filepath.Join(repoPath, "file.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit("-C", repoPath, "add", "file.txt")
+	mustGit("-C", repoPath, "commit", "-m", "v2")
+
+	mustGit("-C", repoPath, "checkout", "main")
+	mustGit("-C", repoPath, "config", "branch.main.remote", ".")
+	mustGit("-C", repoPath, "config", "branch.main.merge", "refs/heads/topic")
+
+	cfg, err := config.NewRepoConfig(repoPath)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := rebase(slog.Default(), cfg); err != nil {
+		t.Fatalf("rebase failed: %v", err)
+	}
+
+	r, err := git.PlainOpen(repoPath)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	mainHead, err := r.Head()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	topicRef, err := r.Reference(plumbing.NewBranchReferenceName("topic"), true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if mainHead.Hash() != topicRef.Hash() {
+		t.Fatalf("main HEAD = %s, want topic %s", mainHead.Hash(), topicRef.Hash())
 	}
 }

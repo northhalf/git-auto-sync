@@ -23,13 +23,10 @@ import (
 //
 // @return          config.RepoConfig   "configuration for the copied temporary repository"
 func PrepareFixture(t *testing.T, name string) config.RepoConfig {
-	newRepoPath, err := os.MkdirTemp(os.TempDir(), name)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	newRepoPath := t.TempDir()
 
 	fixturePath := filepath.Join("testdata", name)
-	err = os.CopyFS(newRepoPath, os.DirFS(fixturePath))
+	err := os.CopyFS(newRepoPath, os.DirFS(fixturePath))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

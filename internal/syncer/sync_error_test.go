@@ -63,8 +63,10 @@ func Test_AutoSyncClassifiesAuthorFailure(t *testing.T) {
 	home := t.TempDir()
 	cfg.Env = []string{
 		"HOME=" + home,
+		"USERPROFILE=" + home,
 		"XDG_CONFIG_HOME=" + home,
 		"GIT_CONFIG_GLOBAL=" + filepath.Join(home, "global.gitconfig"),
+		"GIT_CONFIG_NOSYSTEM=1",
 	}
 
 	err := AutoSync(slog.Default(), cfg)
