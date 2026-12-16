@@ -439,8 +439,10 @@ func (a *App) SaveGlobalSettings(input SaveGlobalSettingsInput) error {
 	if input.GitExec != nil {
 		trimmed := strings.TrimSpace(*input.GitExec)
 		if trimmed != "" {
-			if _, err := os.Stat(trimmed); err != nil {
-				return err
+			if trimmed != config.BuiltinGitExec {
+				if _, err := os.Stat(trimmed); err != nil {
+					return err
+				}
 			}
 			gitExec = &trimmed
 		}
@@ -517,8 +519,10 @@ func (a *App) SaveRepoSettings(input SaveRepoSettingsInput) error {
 
 	if input.GitExec != nil && strings.TrimSpace(*input.GitExec) != "" {
 		trimmed := strings.TrimSpace(*input.GitExec)
-		if _, err := os.Stat(trimmed); err != nil {
-			return err
+		if trimmed != config.BuiltinGitExec {
+			if _, err := os.Stat(trimmed); err != nil {
+				return err
+			}
 		}
 		if err := config.SetLocalSetting(input.RepoPath, "gitexec", trimmed); err != nil {
 			return err

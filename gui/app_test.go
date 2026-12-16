@@ -200,6 +200,14 @@ func Test_AppSettingsPersistence(t *testing.T) {
 	if dash.Repos[0].EffectiveSyncInterval != 30 {
 		t.Fatalf("after clear EffectiveSyncInterval = %d, want 30", dash.Repos[0].EffectiveSyncInterval)
 	}
+
+	builtin := config.BuiltinGitExec
+	if err := app.SaveGlobalSettings(SaveGlobalSettingsInput{GitExec: &builtin}); err != nil {
+		t.Fatalf("SaveGlobalSettings builtin gitexec failed: %v", err)
+	}
+	if err := app.SaveRepoSettings(SaveRepoSettingsInput{RepoPath: repoPath, GitExec: &builtin}); err != nil {
+		t.Fatalf("SaveRepoSettings builtin gitexec failed: %v", err)
+	}
 }
 
 // @description    Verifies GetDaemonLogs reads lines from the configured log path.
