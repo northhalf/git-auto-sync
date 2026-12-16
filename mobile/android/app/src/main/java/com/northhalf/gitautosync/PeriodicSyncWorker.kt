@@ -8,6 +8,8 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 class PeriodicSyncWorker(
@@ -15,14 +17,14 @@ class PeriodicSyncWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result {
-        BridgeController.init(applicationContext)
-        BridgeController.refreshDashboard()
-        if (BridgeController.dashboard.value.engineRunning) {
-            return Result.success()
-        }
-        return try {
-            BridgeController.syncAllBlocking()
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        try {
+            BridgeController.init(applicationContext)
+            BridgeController.refreshDashboard()
+            if (BridgeController.dashboard.value.engineRunning) {
+                return@withContext Result.success()
+            }
+            BridgeController.syncAllSafe().getOrThrow()
             Result.success()
         } catch (_: Exception) {
             Result.retry()

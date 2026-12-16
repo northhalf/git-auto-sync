@@ -300,17 +300,28 @@ private fun AddCredentialDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onSave(
+                    val item = if (type == "ssh") {
                         StoredCredential(
                             hostPattern = hostPattern.trim(),
-                            type = type,
-                            username = username.trim(),
-                            password = password,
+                            type = "ssh",
+                            username = "",
+                            password = "",
                             privateKeyPEM = privateKeyPEM,
                             passphrase = passphrase,
                             publicKey = publicKey
                         )
-                    )
+                    } else {
+                        StoredCredential(
+                            hostPattern = hostPattern.trim(),
+                            type = "https",
+                            username = username.trim(),
+                            password = password,
+                            privateKeyPEM = "",
+                            passphrase = "",
+                            publicKey = ""
+                        )
+                    }
+                    onSave(item)
                 },
                 enabled = hostPattern.isNotBlank() && (
                     (type == "https" && (username.isNotBlank() || password.isNotBlank())) ||

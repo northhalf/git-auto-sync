@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.northhalf.gitautosync.BridgeController
 import com.northhalf.gitautosync.R
 import com.northhalf.gitautosync.ui.theme.GitAutoSyncTheme
@@ -90,6 +91,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hasAllFilesAccess = checkAllFilesAccess()
+        lifecycleScope.launch { BridgeController.refreshDashboard() }
     }
 
     private fun checkAllFilesAccess(): Boolean {
@@ -102,34 +104,51 @@ class MainActivity : ComponentActivity() {
 
     private fun openAllFilesAccessSettings() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            startActivity(intent)
+            runCatching {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            }.onFailure {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                }
+            }
         }
     }
 
     private fun openBatteryOptimizationSettings() {
-        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-            data = Uri.parse("package:$packageName")
+        runCatching {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            startActivity(intent)
+        }.onFailure {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
         }
-        startActivity(intent)
     }
 
-    private fun resolveTreeUriToPath(uri: Uri): String? {
-        val docId = DocumentsContract.getTreeDocumentId(uri) ?: return null
-        val parts = docId.split(":", limit = 2)
-        val type = parts.getOrNull(0) ?: return null
-        val rel = parts.getOrNull(1).orEmpty()
-        return if (type.equals("primary", ignoreCase = true)) {
-            val root = Environment.getExternalStorageDirectory().absolutePath
-            if (rel.isEmpty()) root else File(root, rel).absolutePath
-        } else {
-            val storageCandidate = File("/storage/$type", rel)
-            storageCandidate.absolutePath
+    private fun resolveTreeUriToPath(uri: Uri): String? = runCatching {
+        val docId = DocumentsContract.getTreeDocumentId(uri) ?: return@runCatching null
+        if (docId.startsWith("raw:", ignoreCase = true)) {
+            return@runCatching docId.substringAfter(':')
         }
-    }
+        val parts = docId.split(":", limit = 2)
+        val type = parts.getOrNull(0) ?: return@runCatching null
+        val rel = parts.getOrNull(1).orEmpty()
+        val root = Environment.getExternalStorageDirectory().absolutePath
+        when {
+            type.equals("primary", ignoreCase = true) ->
+                if (rel.isEmpty()) root else File(root, rel).absolutePath
+            type.equals("home", ignoreCase = true) ->
+                File(File(root, "Documents"), rel).absolutePath
+            else -> File("/storage/$type", rel).absolutePath
+        }
+    }.getOrNull()
 }
 
 @Composable

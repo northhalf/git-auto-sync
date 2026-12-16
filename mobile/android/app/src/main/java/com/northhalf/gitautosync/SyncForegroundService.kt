@@ -28,11 +28,8 @@ class SyncForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                serviceScope.launch {
-                    BridgeController.stopEngineBlocking()
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                }
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
                 return START_NOT_STICKY
             }
 
@@ -41,11 +38,13 @@ class SyncForegroundService : Service() {
                 serviceScope.launch {
                     val repos = BridgeController.dashboard.value.repos
                     if (repos.isEmpty()) {
-                        BridgeController.syncAllBlocking()
+                        BridgeController.syncAllSafe()
                     } else {
-                        repos.forEach { BridgeController.triggerSync(it.path) }
+                        repos.forEach { repo ->
+                            runCatching { BridgeController.triggerSync(repo.path) }
+                        }
+                        BridgeController.refreshDashboard()
                     }
-                    BridgeController.refreshDashboard()
                 }
                 return START_STICKY
             }
@@ -53,7 +52,7 @@ class SyncForegroundService : Service() {
             else -> {
                 startAsForeground()
                 serviceScope.launch {
-                    BridgeController.startEngineBlocking()
+                    BridgeController.startEngineSafe()
                 }
                 return START_STICKY
             }
@@ -62,7 +61,7 @@ class SyncForegroundService : Service() {
 
     override fun onDestroy() {
         unregisterNetworkWakeCallback()
-        BridgeController.stopEngineBlocking()
+        BridgeController.stopEngineAsync()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -123,10 +122,7 @@ class SyncForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, SyncForegroundService::class.java).apply {
-                action = ACTION_STOP
-            }
-            context.startService(intent)
+            context.stopService(Intent(context, SyncForegroundService::class.java))
         }
     }
 }

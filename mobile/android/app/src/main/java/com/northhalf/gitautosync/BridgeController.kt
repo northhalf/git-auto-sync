@@ -4,6 +4,7 @@ import android.content.Context
 import bridge.Bridge
 import bridge.CredentialCallback
 import bridge.EventCallback
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -11,6 +12,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -49,7 +52,9 @@ data class SSHKeyPairResult(
 )
 
 object BridgeController {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
+    private val engineMutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
 
     @Volatile
@@ -104,31 +109,48 @@ object BridgeController {
     }
 
     suspend fun refreshDashboard() = withContext(Dispatchers.IO) {
-        val raw = Bridge.getDashboardJSON()
-        _dashboard.value = json.decodeFromString<DashboardState>(raw)
+        runCatching {
+            val raw = Bridge.getDashboardJSON()
+            _dashboard.value = json.decodeFromString<DashboardState>(raw)
+        }
     }
 
     suspend fun refreshLogs(maxLines: Int = 300) = withContext(Dispatchers.IO) {
-        val raw = Bridge.readLogsJSON(maxLines)
-        _logs.value = json.decodeFromString<List<String>>(raw)
+        runCatching {
+            val raw = Bridge.readLogsJSON(maxLines)
+            _logs.value = json.decodeFromString<List<String>>(raw)
+        }
     }
 
-    fun startEngineBlocking() {
-        Bridge.startEngine()
-        scope.launch { refreshDashboard() }
+    suspend fun startEngineSafe(): Result<Unit> = withContext(Dispatchers.IO) {
+        engineMutex.withLock {
+            runCatching {
+                Bridge.startEngine()
+                refreshDashboard()
+            }
+        }
     }
 
-    fun stopEngineBlocking() {
-        Bridge.stopEngine()
-        scope.launch { refreshDashboard() }
+    fun stopEngineAsync() {
+        scope.launch {
+            engineMutex.withLock {
+                runCatching {
+                    Bridge.stopEngine()
+                    refreshDashboard()
+                }
+            }
+        }
     }
 
     fun notifyWake() {
-        Bridge.notifyWake()
+        runCatching { Bridge.notifyWake() }
     }
 
-    fun syncAllBlocking() {
-        Bridge.syncAllOnce()
+    suspend fun syncAllSafe(): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            Bridge.syncAllOnce()
+            refreshDashboard()
+        }
     }
 
     suspend fun addRepo(path: String): Result<Unit> = withContext(Dispatchers.IO) {

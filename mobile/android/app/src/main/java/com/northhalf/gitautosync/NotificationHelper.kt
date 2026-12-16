@@ -54,7 +54,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val syncAllIntent = PendingIntent.getService(
+        val syncAllIntent = PendingIntent.getForegroundService(
             context,
             1,
             Intent(context, SyncForegroundService::class.java).apply {

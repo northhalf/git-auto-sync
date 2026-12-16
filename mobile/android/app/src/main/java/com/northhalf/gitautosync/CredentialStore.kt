@@ -78,15 +78,25 @@ class CredentialStore(context: Context) {
         val items = list()
         if (items.isEmpty()) return ""
 
-        val host = extractHost(remoteURL)
+        val trimmedURL = remoteURL.trim()
+        val expectedType = if (
+            trimmedURL.startsWith("http://", ignoreCase = true) ||
+            trimmedURL.startsWith("https://", ignoreCase = true)
+        ) {
+            "https"
+        } else {
+            "ssh"
+        }
+
+        val host = extractHost(trimmedURL)
         val matched = items
-            .filter { it.hostPattern.isNotBlank() }
+            .filter { it.hostPattern.isNotBlank() && it.type.equals(expectedType, ignoreCase = true) }
             .sortedByDescending { if (it.hostPattern == "*") 0 else it.hostPattern.length }
             .firstOrNull { item ->
                 val pat = item.hostPattern.trim()
                 when {
                     pat == "*" -> true
-                    remoteURL.contains(pat, ignoreCase = true) -> true
+                    trimmedURL.contains(pat, ignoreCase = true) -> true
                     host.isNotEmpty() && host.equals(pat, ignoreCase = true) -> true
                     else -> false
                 }

@@ -9,7 +9,11 @@ class BootReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             if (AppPreferences.isAutoStartEnabled(context)) {
-                SyncForegroundService.start(context)
+                runCatching {
+                    SyncForegroundService.start(context)
+                }.onFailure {
+                    PeriodicSyncWorker.schedule(context)
+                }
             } else if (AppPreferences.isWorkManagerEnabled(context)) {
                 PeriodicSyncWorker.schedule(context)
             }

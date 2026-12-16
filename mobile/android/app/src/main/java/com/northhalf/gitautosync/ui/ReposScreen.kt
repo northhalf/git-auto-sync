@@ -43,6 +43,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.size
+import java.io.File
 import com.northhalf.gitautosync.BridgeController
 import com.northhalf.gitautosync.DashboardRepo
 import com.northhalf.gitautosync.DashboardState
@@ -78,6 +81,7 @@ fun ReposScreen(
 
     var showAddDialog by remember { mutableStateOf(false) }
     var showCloneDialog by remember { mutableStateOf(false) }
+    var isCloning by remember { mutableStateOf(false) }
     var localConfigRepo by remember { mutableStateOf<DashboardRepo?>(null) }
     var busyRepo by remember { mutableStateOf<String?>(null) }
 
@@ -229,16 +233,22 @@ fun ReposScreen(
 
     if (showCloneDialog) {
         CloneRepoDialog(
+            cloning = isCloning,
             onPickFolder = onPickFolder,
-            onDismiss = { showCloneDialog = false },
+            onDismiss = { if (!isCloning) showCloneDialog = false },
             onClone = { url, target, branch ->
                 scope.launch {
-                    val res = BridgeController.cloneRepo(url, target, branch)
-                    res.onSuccess {
-                        showCloneDialog = false
-                        onMessage("Repository cloned and tracked")
-                    }.onFailure {
-                        onMessage(it.message ?: "Clone failed")
+                    isCloning = true
+                    try {
+                        val res = BridgeController.cloneRepo(url, target, branch)
+                        res.onSuccess {
+                            showCloneDialog = false
+                            onMessage("Repository cloned and tracked")
+                        }.onFailure {
+                            onMessage(it.message ?: "Clone failed")
+                        }
+                    } finally {
+                        isCloning = false
                     }
                 }
             }
@@ -462,6 +472,7 @@ private fun AddExistingRepoDialog(
 
 @Composable
 private fun CloneRepoDialog(
+    cloning: Boolean,
     onPickFolder: ((String) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onClone: (String, String, String) -> Unit
@@ -469,7 +480,6 @@ private fun CloneRepoDialog(
     var remoteURL by remember { mutableStateOf("") }
     var targetDir by remember { mutableStateOf("") }
     var branch by remember { mutableStateOf("") }
-    var cloning by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = { if (!cloning) onDismiss() },
@@ -479,6 +489,7 @@ private fun CloneRepoDialog(
                 OutlinedTextField(
                     value = remoteURL,
                     onValueChange = { remoteURL = it },
+                    enabled = !cloning,
                     label = { Text(stringResource(R.string.label_remote_url)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -486,6 +497,7 @@ private fun CloneRepoDialog(
                 OutlinedTextField(
                     value = branch,
                     onValueChange = { branch = it },
+                    enabled = !cloning,
                     label = { Text(stringResource(R.string.label_branch_optional)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -493,26 +505,41 @@ private fun CloneRepoDialog(
                 OutlinedTextField(
                     value = targetDir,
                     onValueChange = { targetDir = it },
+                    enabled = !cloning,
                     label = { Text(stringResource(R.string.label_target_dir)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedButton(
-                    onClick = { onPickFolder { picked -> targetDir = picked } },
+                    enabled = !cloning,
+                    onClick = {
+                        onPickFolder { picked ->
+                            targetDir = resolveCloneTargetDir(picked, remoteURL)
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Filled.FolderOpen, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.btn_browse))
                 }
+                if (cloning) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = stringResource(R.string.btn_clone) + "...",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = {
-                    cloning = true
-                    onClone(remoteURL, targetDir, branch)
-                },
+                onClick = { onClone(remoteURL, targetDir, branch) },
                 enabled = !cloning && remoteURL.isNotBlank() && targetDir.isNotBlank()
             ) {
                 Text(stringResource(R.string.btn_clone))
@@ -526,6 +553,26 @@ private fun CloneRepoDialog(
     )
 }
 
+private fun resolveCloneTargetDir(pickedPath: String, remoteURL: String): String {
+    val picked = File(pickedPath)
+    val children = picked.listFiles()
+    if (!picked.exists() || !picked.isDirectory || children.isNullOrEmpty()) {
+        return pickedPath
+    }
+    val derived = deriveRepoDirName(remoteURL)
+    if (derived.isBlank() || picked.name.equals(derived, ignoreCase = true)) {
+        return pickedPath
+    }
+    return File(picked, derived).absolutePath
+}
+
+private fun deriveRepoDirName(remoteURL: String): String {
+    val cleaned = remoteURL.trim().trimEnd('/')
+    if (cleaned.isEmpty()) return ""
+    val lastPart = cleaned.substringAfterLast('/').substringAfterLast(':')
+    return lastPart.removeSuffix(".git").trim()
+}
+
 @Composable
 private fun LocalRepoConfigDialog(
     repo: DashboardRepo,
@@ -535,15 +582,11 @@ private fun LocalRepoConfigDialog(
     val scope = rememberCoroutineScope()
     var syncInt by remember(repo.path) { mutableStateOf("0") }
     var debounce by remember(repo.path) { mutableStateOf("0") }
-    var loaded by remember(repo.path) { mutableStateOf(false) }
 
-    if (!loaded) {
-        loaded = true
-        scope.launch {
-            BridgeController.getRepoLocalConfig(repo.path).onSuccess { cfg ->
-                syncInt = cfg.syncInterval.toString()
-                debounce = cfg.debounce.toString()
-            }
+    LaunchedEffect(repo.path) {
+        BridgeController.getRepoLocalConfig(repo.path).onSuccess { cfg ->
+            syncInt = cfg.syncInterval.toString()
+            debounce = cfg.debounce.toString()
         }
     }
 
