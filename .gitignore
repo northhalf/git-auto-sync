@@ -11,3 +11,10 @@ gui/frontend/dist/
 
 # codegraph index
 .codegraph/
+
+# Android build artifacts and generated gomobile AAR
+mobile/android/.gradle/
+mobile/android/**/build/
+mobile/android/local.properties
+mobile/android/app/libs/*.aar
+mobile/android/app/libs/*.jar

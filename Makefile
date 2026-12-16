@@ -32,3 +32,7 @@ gui:
 	mkdir -p $(INSTALL_DIR)
 	cd gui/frontend && npm install && npm run build
 	cd gui && go build -tags production -ldflags "$(LDFLAGS) $(GUI_LDFLAGS)" -o $(INSTALL_DIR)/git-auto-sync-gui$(EXE) .
+
+android-aar:
+	mkdir -p mobile/android/app/libs
+	cd mobile/bridge && gomobile bind -target=android/arm64,android/arm -androidapi 26 -ldflags="-s -w" -o ../android/app/libs/gitautosync.aar .
