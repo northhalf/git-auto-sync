@@ -121,39 +121,54 @@ func ReadGlobalSettings() (_ *Settings, err error) {
 	return &settings, nil
 }
 
-// @description    Writes global settings.
+// @description    Writes global settings atomically.
 //
-// WriteGlobalSettings creates the local configuration directory and replaces config.json with the
-// encoded settings. A deferred close error becomes the returned error when no earlier error
-// occurred.
+// WriteGlobalSettings creates the local configuration directory and atomically replaces config.json
+// via a temporary file in the same directory followed by a rename, so concurrent daemon readers
+// never observe a truncated document.
 //
 // @param           settings  "settings to persist"
 //
-// @return          err       "nil on success, or an error creating, encoding, or closing the file"
-func WriteGlobalSettings(settings *Settings) (err error) {
+// @return          error     "nil on success, or an error creating, encoding, writing, or renaming the file"
+func WriteGlobalSettings(settings *Settings) error {
 	configFile, err := settingsFile()
 	if err != nil {
 		return err
 	}
 
-	if mkErr := os.MkdirAll(filepath.Dir(configFile), 0o700); mkErr != nil {
+	dir := filepath.Dir(configFile)
+	if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
 		return mkErr
 	}
 
-	fh, err := os.Create(configFile)
+	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err
 	}
-	defer func() {
-		closeErr := fh.Close()
-		if err == nil && closeErr != nil {
-			err = closeErr
-		}
-	}()
+	data = append(data, '\n')
 
-	encoder := json.NewEncoder(fh)
-	err = encoder.Encode(settings)
+	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
 	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() { _ = os.Remove(tmpName) }
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Rename(tmpName, configFile); err != nil {
+		cleanup()
 		return err
 	}
 

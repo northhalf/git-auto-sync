@@ -1,21 +1,25 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
 
 // @description    Prepares an isolated configuration directory.
 //
-// setup creates a temporary configuration directory, points XDG_CONFIG_HOME and HOME at it for the
-// test, so ReadGlobalSettings and WriteGlobalSettings target an isolated file.
+// setup creates a temporary configuration directory and points XDG_CONFIG_HOME, HOME, and APPDATA
+// at it for the test, so ReadGlobalSettings and WriteGlobalSettings target an isolated file.
 //
 // @param           t      "test handle used for the temporary directory and environment changes"
 func setup(t *testing.T) {
 	newConfigDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", newConfigDir)
 	t.Setenv("HOME", newConfigDir)
+	t.Setenv("APPDATA", newConfigDir)
 }
 
 // @description    Verifies settings round trips with the new optional fields absent.
@@ -224,5 +228,43 @@ func Test_SyncSettingsFingerprint(t *testing.T) {
 	gitB := "/opt/git/bin/git"
 	if SyncSettingsFingerprint(&Settings{SyncInterval: &a, Debounce: &b, GitExec: &gitB}) == fp {
 		t.Fatalf("assertion failed: SyncSettingsFingerprint(&Settings{SyncInterval: &a, Debounce: &b, GitExec: &gitB}) != fp")
+	}
+}
+
+// @description    Verifies atomic settings writes leave no temporary files behind.
+//
+// Test_WriteGlobalSettingsAtomic confirms that WriteGlobalSettings cleans up its staging temp file
+// and stores valid, decodable settings.
+//
+// @param           t  "test handle used for isolated config setup and filesystem assertions"
+func Test_WriteGlobalSettingsAtomic(t *testing.T) {
+	setup(t)
+
+	interval := 15
+	want := &Settings{Repos: []string{"/repo/one"}, SyncInterval: &interval}
+	if err := WriteGlobalSettings(want); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	path, err := settingsFile()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".config-") {
+			t.Fatalf("leftover temporary file %q found after WriteGlobalSettings", entry.Name())
+		}
+	}
+
+	got, err := ReadGlobalSettings()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %#v, want %#v", got, want)
 	}
 }

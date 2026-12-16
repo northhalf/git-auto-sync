@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -591,4 +592,49 @@ func restoreDefaultLogger(t *testing.T) {
 	t.Helper()
 	original := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(original) })
+}
+
+// @description    Verifies ReadRecentLogs handles missing files, CRLF, and trailing line limits.
+//
+// @param           t  "test handle used for temporary files and assertions"
+func TestReadRecentLogs(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "absent.log")
+	lines, err := ReadRecentLogs(missing, 50)
+	if err != nil {
+		t.Fatalf("ReadRecentLogs(missing) returned error: %v", err)
+	}
+	if len(lines) != 0 {
+		t.Fatalf("ReadRecentLogs(missing) = %v, want empty", lines)
+	}
+
+	logPath := filepath.Join(t.TempDir(), "daemon.log")
+	content := "line1\r\nline2\nline3\r\nline4\n"
+	if err := os.WriteFile(logPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	lines, err = ReadRecentLogs(logPath, 2)
+	if err != nil {
+		t.Fatalf("ReadRecentLogs returned error: %v", err)
+	}
+	if len(lines) != 2 || lines[0] != "line3" || lines[1] != "line4" {
+		t.Fatalf("ReadRecentLogs(limit=2) = %q, want [line3 line4]", lines)
+	}
+
+	// Verify truncation when file exceeds 256 KB.
+	var big strings.Builder
+	for i := 0; i < 6000; i++ {
+		fmt.Fprintf(&big, "entry-%05d payload padding for log tail verification\n", i)
+	}
+	bigPath := filepath.Join(t.TempDir(), "big.log")
+	if err := os.WriteFile(bigPath, []byte(big.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines, err = ReadRecentLogs(bigPath, 3)
+	if err != nil {
+		t.Fatalf("ReadRecentLogs(big) returned error: %v", err)
+	}
+	if len(lines) != 3 || !strings.HasPrefix(lines[2], "entry-05999") {
+		t.Fatalf("ReadRecentLogs(big, limit=3) = %q, want trailing 3 entries ending with entry-05999", lines)
+	}
 }

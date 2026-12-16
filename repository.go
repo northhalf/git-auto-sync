@@ -1,22 +1,13 @@
 package main
 
-import (
-	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
+import "github.com/northhalf/git-auto-sync/internal/config"
 
-	"github.com/go-git/go-git/v5"
-)
-
-var errRepoPathInvalid = errors.New("not a valid git repo")
+var errRepoPathInvalid = config.ErrRepoPathInvalid
 
 // @description    Validates a Git worktree path.
 //
-// isValidGitRepo verifies that a caller-provided path belongs to a non-bare Git worktree and
-// resolves the repository root through go-git's upward .git detection. A repository whose .git is
-// a file rather than a directory (a linked worktree or submodule) is rejected because the daemon's
-// .git/config polling requires a real .git directory.
+// isValidGitRepo delegates repository validation and upward root resolution to
+// config.ValidateGitRepo.
 //
 // @param           repoPath  "caller-provided path to validate as a Git repository or descendant"
 //
@@ -24,26 +15,5 @@ var errRepoPathInvalid = errors.New("not a valid git repo")
 //
 // @return          error     "nil on success, or an error for an invalid path or repository"
 func isValidGitRepo(repoPath string) (string, error) {
-	info, err := os.Stat(repoPath)
-	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("%w - %s", errRepoPathInvalid, repoPath)
-	}
-
-	repo, err := git.PlainOpenWithOptions(repoPath, &git.PlainOpenOptions{DetectDotGit: true})
-	if err != nil {
-		return "", fmt.Errorf("%w - %s\n%w", errRepoPathInvalid, repoPath, err)
-	}
-
-	worktree, err := repo.Worktree()
-	if err != nil {
-		return "", fmt.Errorf("%w - %s\n%w", errRepoPathInvalid, repoPath, err)
-	}
-
-	root := worktree.Filesystem.Root()
-	info, err = os.Stat(filepath.Join(root, ".git"))
-	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("%w - %s", errRepoPathInvalid, repoPath)
-	}
-
-	return root, nil
+	return config.ValidateGitRepo(repoPath)
 }

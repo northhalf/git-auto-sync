@@ -9,16 +9,18 @@ import (
 
 // @description    Writes global settings into an isolated config directory for the test.
 //
-// withGlobal points XDG_CONFIG_HOME and HOME at a fresh temp dir and persists s, so NewRepoConfig
-// reads it as the global configuration.
+// withGlobal points XDG_CONFIG_HOME, HOME, and APPDATA at a fresh temp dir and persists s, so
+// NewRepoConfig reads it as the global configuration.
 //
 // @param           t   "test handle used to isolate the configuration directory"
 //
 // @param           s   "global settings to persist"
 func withGlobal(t *testing.T, s *Settings) {
 	t.Helper()
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	newConfigDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", newConfigDir)
+	t.Setenv("HOME", newConfigDir)
+	t.Setenv("APPDATA", newConfigDir)
 	if err := WriteGlobalSettings(s); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

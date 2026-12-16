@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"gopkg.in/natefinch/lumberjack.v2"
 )
@@ -43,6 +44,93 @@ func SetupLogger(debug bool) *slog.Logger {
 func SetupDaemonLogger(debug bool) *slog.Logger {
 	logger, _ := setupLoggerWithPath(debug, defaultLogPath(daemonLogFilename))
 	return logger
+}
+
+// @description    Returns the platform path to the daemon rotating log file.
+//
+// DaemonLogPath resolves the default log file location used by SetupDaemonLogger so CLI and GUI
+// viewers inspect the same file written by the background daemon.
+//
+// @return          string  "full path to git-auto-sync-daemon.log"
+func DaemonLogPath() string {
+	return defaultLogPath(daemonLogFilename)
+}
+
+const maxLogTailBytes = 256 * 1024
+
+// @description    Reads up to the last maxLines lines from a log file.
+//
+// ReadRecentLogs tails at most the final 256 KB of logPath, drops a partial leading line when
+// seeking past byte 0, normalizes CRLF line endings, and returns up to the last maxLines lines. A
+// missing file returns an empty slice and nil error so viewers render an empty state before the
+// daemon writes its first log entry.
+//
+// @param           logPath   "path to the log file to inspect"
+//
+// @param           maxLines  "maximum trailing lines to return; non-positive defaults to 200"
+//
+// @return          []string  "trailing log lines in chronological order"
+//
+// @return          error     "nil on success or absence, or a file I/O error"
+func ReadRecentLogs(logPath string, maxLines int) ([]string, error) {
+	if maxLines <= 0 {
+		maxLines = 200
+	}
+
+	f, err := os.Open(logPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []string{}, nil
+		}
+		return nil, err
+	}
+	defer func() {
+		_ = f.Close()
+	}()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	size := info.Size()
+	if size == 0 {
+		return []string{}, nil
+	}
+
+	offset := int64(0)
+	if size > maxLogTailBytes {
+		offset = size - maxLogTailBytes
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return nil, err
+		}
+	}
+
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, err
+	}
+
+	content := string(data)
+	if offset > 0 {
+		if idx := strings.IndexByte(content, '\n'); idx >= 0 {
+			content = content[idx+1:]
+		}
+	}
+
+	rawLines := strings.Split(content, "\n")
+	lines := make([]string, 0, len(rawLines))
+	for i, line := range rawLines {
+		line = strings.TrimRight(line, "\r")
+		if i == len(rawLines)-1 && line == "" {
+			continue
+		}
+		lines = append(lines, line)
+	}
+
+	if len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	return lines, nil
 }
 
 // @description    Initializes the logger at the given path, installs it as the default, and exposes file cleanup.
