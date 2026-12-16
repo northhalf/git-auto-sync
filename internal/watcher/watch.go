@@ -43,23 +43,42 @@ var watcherRetryDelays = []time.Duration{
 
 // @description    Synchronizes and watches a repository.
 //
-// WatchForChanges starts filesystem and wake notifications before the initial synchronization, then
-// runs a repository-local state machine. Fetch and push errors use capped retry backoff; errors from
-// other synchronization stages pause the repository until the watcher context is canceled. A
-// failure in one repository never terminates the daemon process or another repository watcher.
-// reportState receives state transitions for the caller to record; pass nil when no recording is needed,
-// such as the foreground CLI watcher.
+// WatchForChanges delegates to WatchForChangesWithTrigger with no external manual trigger channel.
 //
-// @param           ctx      "context whose cancellation stops the watcher and releases its resources"
+// @param           ctx          "context whose cancellation stops the watcher and releases its resources"
 //
-// @param           logger   "repository-scoped logger"
+// @param           logger       "repository-scoped logger"
 //
-// @param           cfg      "repository configuration and watcher timing values"
+// @param           cfg          "repository configuration and watcher timing values"
 //
 // @param           reportState  "callback invoked on watcher state transitions, or nil"
 //
-// @return          error    "an error from watcher setup or filesystem event inspection"
+// @return          error        "an error from watcher setup or filesystem event inspection"
 func WatchForChanges(ctx context.Context, logger *slog.Logger, cfg config.RepoConfig, reportState func(StateReport)) error {
+	return WatchForChangesWithTrigger(ctx, logger, cfg, reportState, nil)
+}
+
+// @description    Synchronizes and watches a repository with an optional manual trigger channel.
+//
+// WatchForChangesWithTrigger starts filesystem and wake notifications before the initial
+// synchronization, then runs a repository-local state machine. Fetch and push errors use capped
+// retry backoff; errors from other synchronization stages pause the repository until the watcher
+// context is canceled. Sends to manualTriggers trigger an immediate sync when running normally or
+// break out of remote retry backoff. reportState receives state transitions for the caller to
+// record; pass nil when no recording is needed.
+//
+// @param           ctx             "context whose cancellation stops the watcher and releases its resources"
+//
+// @param           logger          "repository-scoped logger"
+//
+// @param           cfg             "repository configuration and watcher timing values"
+//
+// @param           reportState     "callback invoked on watcher state transitions, or nil"
+//
+// @param           manualTriggers  "optional channel requesting an immediate sync, or nil"
+//
+// @return          error           "an error from watcher setup or filesystem event inspection"
+func WatchForChangesWithTrigger(ctx context.Context, logger *slog.Logger, cfg config.RepoConfig, reportState func(StateReport), manualTriggers <-chan struct{}) error {
 	logger.Debug("starting watcher")
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -87,7 +106,7 @@ func WatchForChanges(ctx context.Context, logger *slog.Logger, cfg config.RepoCo
 	defer syncTicker.Stop()
 
 	logger.Info("watcher started")
-	if err := runWatchLoop(ctx, logger, cfg, reportState, notifyChannel, awakeChannel, syncTicker.C); err != nil {
+	if err := runWatchLoop(ctx, logger, cfg, reportState, notifyChannel, awakeChannel, syncTicker.C, manualTriggers); err != nil {
 		return err
 	}
 	return nil
@@ -129,7 +148,9 @@ func retryDelay(failure int, delays []time.Duration) time.Duration {
 //
 // @param           awakeEvents   "platform wake events, or nil when wake notifications are unavailable"
 //
-// @param           syncTicks     "periodic synchronization ticks, or nil when periodic sync is disabled"
+// @param           syncTicks       "periodic synchronization ticks, or nil when periodic sync is disabled"
+//
+// @param           manualTriggers  "manual immediate-sync triggers, or nil"
 //
 // @return          returnErr  "nil on cancellation, or an event inspection error retained until the active sync finishes"
 func runWatchLoop(
@@ -140,6 +161,7 @@ func runWatchLoop(
 	notifyEvents <-chan notify.EventInfo,
 	awakeEvents <-chan bool,
 	syncTicks <-chan time.Time,
+	manualTriggers <-chan struct{},
 ) (returnErr error) {
 	// mode records whether the watcher accepts normal triggers, waits for a remote retry, or remains paused.
 	mode := watchModeNormal
@@ -233,6 +255,7 @@ func runWatchLoop(
 			notifyEvents = nil
 			awakeEvents = nil
 			syncTicks = nil
+			manualTriggers = nil
 			stopTimer(debounceTimer)
 			debounceC = nil
 			stopTimer(retryTimer)
@@ -318,6 +341,7 @@ func runWatchLoop(
 				notifyEvents = nil
 				awakeEvents = nil
 				syncTicks = nil
+				manualTriggers = nil
 				stopTimer(debounceTimer)
 				debounceC = nil
 				stopTimer(retryTimer)
@@ -357,6 +381,23 @@ func runWatchLoop(
 				requestImmediateSync()
 			case watchModeBackingOff:
 				pendingSync = true
+			case watchModePaused:
+				continue
+			}
+
+		case _, ok := <-manualTriggers:
+			if !ok {
+				manualTriggers = nil
+				continue
+			}
+			switch mode {
+			case watchModeNormal:
+				requestImmediateSync()
+			case watchModeBackingOff:
+				stopTimer(retryTimer)
+				retryC = nil
+				mode = watchModeNormal
+				requestImmediateSync()
 			case watchModePaused:
 				continue
 			}

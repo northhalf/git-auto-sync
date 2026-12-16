@@ -20,99 +20,96 @@ const logindManagerInterface = "org.freedesktop.login1.Manager"
 // (with a true argument) and after it resumes (with a false argument).
 const logindPrepareForSleep = "PrepareForSleep"
 
-// AwakeNotifierLinux forwards systemd-logind resume events received over the system D-Bus. When
-// D-Bus or logind is unavailable (headless servers, containers, WSL), it degrades to a no-op that
-// never forwards events, so the watcher keeps running on its periodic and filesystem triggers.
+var linuxAwakeHub = newAwakeHub(startLinuxAwakeSource)
+
+// @description    Starts the process-wide Linux systemd-logind resume listener.
+//
+// startLinuxAwakeSource opens a dedicated private connection to the system D-Bus, authenticates,
+// subscribes to logind's PrepareForSleep signal, and invokes broadcast whenever the system resumes
+// (argument false). When D-Bus or logind is unavailable, it degrades to a no-op and returns nil.
+//
+// @param           broadcast  "callback invoked on each system resume event"
+//
+// @return          error      "always nil; connection or subscription failures degrade to a no-op"
+func startLinuxAwakeSource(broadcast func()) error {
+	conn, err := dbus.SystemBusPrivate()
+	if err != nil {
+		slog.Info("awake notifier disabled", "reason", "system dbus unavailable", "error", err)
+		return nil
+	}
+	if err := conn.Auth(nil); err != nil {
+		slog.Info("awake notifier disabled", "reason", "system dbus auth failed", "error", err)
+		_ = conn.Close()
+		return nil
+	}
+	if err := conn.Hello(); err != nil {
+		slog.Info("awake notifier disabled", "reason", "system dbus hello failed", "error", err)
+		_ = conn.Close()
+		return nil
+	}
+	if err := conn.AddMatchSignal(
+		dbus.WithMatchSender(logindBusName),
+		dbus.WithMatchInterface(logindManagerInterface),
+		dbus.WithMatchMember(logindPrepareForSleep),
+	); err != nil {
+		slog.Info("awake notifier disabled", "reason", "subscribe prepare-for-sleep failed", "error", err)
+		_ = conn.Close()
+		return nil
+	}
+	slog.Info("awake notifier started")
+
+	signals := make(chan *dbus.Signal, 16)
+	conn.Signal(signals)
+
+	go func() {
+		defer func() { _ = conn.Close() }()
+		for sig := range signals {
+			if len(sig.Body) == 0 {
+				continue
+			}
+			resumed, ok := sig.Body[0].(bool)
+			if !ok || resumed {
+				// PrepareForSleep(true) is the pre-suspend signal; only forward the resume (false).
+				continue
+			}
+			broadcast()
+		}
+	}()
+
+	return nil
+}
+
+// AwakeNotifierLinux forwards systemd-logind resume events received over the shared system D-Bus
+// hub. When D-Bus or logind is unavailable (headless servers, containers, WSL), the hub degrades
+// to a no-op that never forwards events, so the watcher keeps running on its periodic and
+// filesystem triggers.
 type AwakeNotifierLinux struct {
 	logger *slog.Logger
-	conn   *dbus.Conn
 }
 
 // @description    Creates the Linux wake notifier.
 //
-// NewAwakeNotifier connects to the system D-Bus and prepares to subscribe to logind's
-// PrepareForSleep signal. When the system bus is unavailable the returned notifier is a no-op so
-// the caller can keep starting the watcher without a hard failure.
+// NewAwakeNotifier returns a notifier backed by the shared process-wide systemd-logind hub.
 //
-// @param           logger  "repository-scoped logger used for degradation diagnostics"
+// @param           logger  "repository-scoped logger retained for diagnostics"
 //
-// @return          *AwakeNotifierLinux  "notifier backed by the system D-Bus, or a no-op when the bus is unavailable"
+// @return          *AwakeNotifierLinux  "notifier backed by the shared D-Bus wake hub"
 //
-// @return          error                "always nil; connection failures degrade to a no-op instead of an error"
+// @return          error                "always nil"
 func NewAwakeNotifier(logger *slog.Logger) (*AwakeNotifierLinux, error) {
-	conn, err := dbus.SystemBus()
-	if err != nil {
-		if logger != nil {
-			logger.Info("awake notifier disabled", "reason", "system dbus unavailable", "error", err)
-		}
-		return &AwakeNotifierLinux{logger: logger}, nil
-	}
-	return &AwakeNotifierLinux{logger: logger, conn: conn}, nil
+	return &AwakeNotifierLinux{logger: logger}, nil
 }
 
-// @description    Forwards Linux resume events until cancellation.
+// @description    Subscribes to Linux resume events until cancellation.
 //
-// Start subscribes to logind's PrepareForSleep signal and forwards each resume event (the signal's
-// boolean argument is false) to the supplied channel. When the notifier has no D-Bus connection,
-// or when signal subscription fails, Start returns nil without forwarding anything, so the watcher
-// keeps running on its other triggers. Its forwarding goroutine exits when ctx is canceled, closing
-// the D-Bus connection to release its resources.
+// Start registers out with the shared Linux wake hub so it receives resume events until ctx is
+// canceled, without closing the underlying D-Bus connection for other active watchers.
 //
-// @param           ctx    "context whose cancellation stops event forwarding and closes the D-Bus connection"
+// @param           ctx    "context whose cancellation unsubscribes out"
 //
 // @param           out    "channel that receives wake notifications"
 //
 // @return          error  "always nil; subscription failures degrade to a no-op instead of an error"
 func (a *AwakeNotifierLinux) Start(ctx context.Context, out chan<- bool) error {
-	if a.conn == nil {
-		return nil
-	}
-	if err := a.conn.AddMatchSignal(
-		dbus.WithMatchSender(logindBusName),
-		dbus.WithMatchInterface(logindManagerInterface),
-		dbus.WithMatchMember(logindPrepareForSleep),
-	); err != nil {
-		if a.logger != nil {
-			a.logger.Info("awake notifier disabled", "reason", "subscribe prepare-for-sleep failed", "error", err)
-		}
-		// A failed match rule leaves the connection usable for nothing here, so drop it.
-		_ = a.conn.Close()
-		a.conn = nil
-		return nil
-	}
-	if a.logger != nil {
-		a.logger.Info("awake notifier started")
-	}
-
-	signals := make(chan *dbus.Signal, 16)
-	a.conn.Signal(signals)
-
-	go func() {
-		defer func() { _ = a.conn.Close() }()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case sig, ok := <-signals:
-				if !ok {
-					return
-				}
-				if len(sig.Body) == 0 {
-					continue
-				}
-				resumed, ok := sig.Body[0].(bool)
-				if !ok || resumed {
-					// PrepareForSleep(true) is the pre-suspend signal; only forward the resume (false).
-					continue
-				}
-				select {
-				case out <- true:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}
-	}()
-
-	return nil
+	return linuxAwakeHub.subscribe(ctx, out)
 }

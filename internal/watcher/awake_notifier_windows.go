@@ -42,6 +42,15 @@ type deviceNotifySubscribeParameters struct {
 // notification.
 type deviceNotifyCallbackRoutine func(context uintptr, eventType uint32, setting uintptr) uintptr
 
+var windowsAwakeHub = newAwakeHub(startWindowsAwakeSource)
+
+// windowsSubscribeParams and windowsCallbackHandle stay alive for the process lifetime so Windows
+// never calls into freed callback state across watcher restarts.
+var (
+	windowsSubscribeParams deviceNotifySubscribeParameters
+	windowsCallbackHandle  windows.Handle
+)
+
 // @description    Calls the Win32 RegisterSuspendResumeNotification with a callback recipient.
 //
 // registerSuspendResumeNotificationWrap wraps the DEVICE_NOTIFY_CALLBACK form of the power
@@ -83,70 +92,66 @@ func unregisterSuspendResumeNotificationWrap(handle windows.Handle) error {
 	return nil
 }
 
-// AwakeNotifierWindows forwards Windows resume events delivered through RegisterSuspendResumeNotification.
-// When registration fails it degrades to a no-op that never forwards events, so the watcher keeps
-// running on its periodic and filesystem triggers.
+// @description    Registers the process-wide Windows power notification callback once.
+//
+// startWindowsAwakeSource allocates a single windows.NewCallback slot for the process so repeated
+// watcher restarts or configuration reloads never exhaust Go's fixed Win32 callback table. When
+// registration fails, it logs and degrades to a no-op.
+//
+// @param           broadcast  "callback invoked on each Windows resume event"
+//
+// @return          error      "always nil; registration failures degrade to a no-op"
+func startWindowsAwakeSource(broadcast func()) error {
+	callback := func(_ uintptr, eventType uint32, _ uintptr) uintptr {
+		if eventType == pbtApmResumAutomatic || eventType == pbtApmResumSuspend {
+			broadcast()
+		}
+		return 0
+	}
+
+	windowsSubscribeParams = deviceNotifySubscribeParameters{
+		callback: windows.NewCallback(deviceNotifyCallbackRoutine(callback)),
+	}
+	handle, err := registerSuspendResumeNotificationWrap(&windowsSubscribeParams, deviceNotifyCallback)
+	if err != nil {
+		slog.Info("awake notifier disabled", "reason", "register suspend-resume failed", "error", err)
+		return nil
+	}
+	windowsCallbackHandle = handle
+	slog.Info("awake notifier started")
+	return nil
+}
+
+// AwakeNotifierWindows forwards Windows resume events delivered through the shared process-wide
+// RegisterSuspendResumeNotification hub. When registration fails it degrades to a no-op that never
+// forwards events, so the watcher keeps running on its periodic and filesystem triggers.
 type AwakeNotifierWindows struct {
 	logger *slog.Logger
 }
 
 // @description    Creates the Windows wake notifier.
 //
-// NewAwakeNotifier returns a notifier that registers for suspend and resume callbacks when Start
-// runs. Construction never fails on Windows 8 and newer, where the power notification API is present.
+// NewAwakeNotifier returns a notifier backed by the shared process-wide Windows power callback hub.
 //
-// @param           logger  "repository-scoped logger used for degradation diagnostics"
+// @param           logger  "repository-scoped logger retained for diagnostics"
 //
-// @return          *AwakeNotifierWindows  "notifier that registers for power callbacks on Start"
+// @return          *AwakeNotifierWindows  "notifier backed by the shared power callback hub"
 //
 // @return          error                  "always nil"
 func NewAwakeNotifier(logger *slog.Logger) (*AwakeNotifierWindows, error) {
 	return &AwakeNotifierWindows{logger: logger}, nil
 }
 
-// @description    Forwards Windows resume events until cancellation.
+// @description    Subscribes to Windows resume events until cancellation.
 //
-// Start registers a power notification callback and forwards each resume event to the supplied
-// channel. When registration fails, Start returns nil without forwarding anything, so the watcher
-// keeps running on its other triggers. A background goroutine unregisters the notification handle
-// when ctx is canceled so Windows stops invoking the callback.
+// Start registers out with the shared Windows wake hub so it receives resume events until ctx is
+// canceled without allocating additional Win32 callbacks.
 //
-// @param           ctx    "context whose cancellation unregisters the power notification"
+// @param           ctx    "context whose cancellation unsubscribes out"
 //
 // @param           out    "channel that receives wake notifications"
 //
 // @return          error  "always nil; registration failures degrade to a no-op instead of an error"
 func (a *AwakeNotifierWindows) Start(ctx context.Context, out chan<- bool) error {
-	callback := func(_ uintptr, eventType uint32, _ uintptr) uintptr {
-		if eventType == pbtApmResumAutomatic || eventType == pbtApmResumSuspend {
-			select {
-			case out <- true:
-			default:
-				// The channel is buffered; a dropped wake event is harmless because the periodic ticker
-				// re-syncs and only one resume sync is needed.
-			}
-		}
-		return 0
-	}
-
-	params := deviceNotifySubscribeParameters{
-		callback: windows.NewCallback(deviceNotifyCallbackRoutine(callback)),
-	}
-	handle, err := registerSuspendResumeNotificationWrap(&params, deviceNotifyCallback)
-	if err != nil {
-		if a.logger != nil {
-			a.logger.Info("awake notifier disabled", "reason", "register suspend-resume failed", "error", err)
-		}
-		return nil
-	}
-	if a.logger != nil {
-		a.logger.Info("awake notifier started")
-	}
-
-	go func() {
-		<-ctx.Done()
-		_ = unregisterSuspendResumeNotificationWrap(handle)
-	}()
-
-	return nil
+	return windowsAwakeHub.subscribe(ctx, out)
 }

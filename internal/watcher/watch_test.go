@@ -315,7 +315,7 @@ func startLoop(t *testing.T, ctx context.Context, logger *slog.Logger, cfg confi
 	t.Helper()
 	done := make(chan error, 1)
 	go func() {
-		done <- runWatchLoop(ctx, logger, cfg, reportState, events, awake, ticks)
+		done <- runWatchLoop(ctx, logger, cfg, reportState, events, awake, ticks, nil)
 	}()
 	return done
 }
@@ -553,7 +553,7 @@ func Test_WatchLoopImmediateTriggersCancelDebounce(t *testing.T) {
 			handler := &captureHandler{}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			cfg := config.RepoConfig{RepoPath: repoPath, Debounce: 600 * time.Millisecond}
+			cfg := config.RepoConfig{RepoPath: repoPath, Debounce: 2 * time.Second}
 			done := startLoop(t, ctx, slog.New(handler), cfg, nil, events, awake, ticks)
 
 			waitForLog(t, handler, "sync completed", 1)
@@ -569,13 +569,16 @@ func Test_WatchLoopImmediateTriggersCancelDebounce(t *testing.T) {
 				ticks <- time.Now()
 			}
 
-			// The immediate trigger must not wait for the 600ms debounce.
-			waitForCondition(t, 550*time.Millisecond, "immediate sync", func() bool {
+			// The immediate trigger must start the sync without waiting for the 2s debounce.
+			waitForCondition(t, 500*time.Millisecond, "immediate sync started", func() bool {
+				return handler.count("starting sync") >= 2
+			})
+			waitForCondition(t, 5*time.Second, "immediate sync", func() bool {
 				return handler.count("sync completed") >= 2
 			})
 
 			// The canceled debounce timer must not start another sync after it would have fired.
-			time.Sleep(900 * time.Millisecond)
+			time.Sleep(2200 * time.Millisecond)
 			if got := handler.count("sync completed"); got != 2 {
 				t.Fatalf("sync completed records = %d, want 2 (debounce canceled)", got)
 			}
@@ -795,4 +798,47 @@ func Test_WatchLoopWaitsForRunningSyncOnInspectionError(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("timed out waiting for watcher inspection error")
 	}
+}
+
+// @description    Verifies manual triggers bypass debounce and remote retry backoff.
+//
+// Test_WatchLoopManualTriggerSyncsImmediately tests both normal mode (trigger bypasses debounce)
+// and remote-error backoff mode (trigger clears retry backoff and retries immediately once the
+// remote recovers).
+//
+// @param           t  "test handle used for repository setup and timing assertions"
+func Test_WatchLoopManualTriggerSyncsImmediately(t *testing.T) {
+	swapRetryDelays(t, []time.Duration{time.Hour})
+	repoPath, remotePath := newLoopRepo(t, true)
+	deadPath := remotePath + ".away"
+	if err := os.Rename(remotePath, deadPath); err != nil {
+		t.Fatalf("Rename returned error %v", err)
+	}
+
+	manual := make(chan struct{}, 1)
+	handler := &captureHandler{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cfg := config.RepoConfig{RepoPath: repoPath, Debounce: time.Hour}
+	done := make(chan error, 1)
+	go func() {
+		done <- runWatchLoop(ctx, slog.New(handler), cfg, nil, nil, nil, nil, manual)
+	}()
+
+	waitForLog(t, handler, "sync backing off", 1)
+	if err := os.Rename(deadPath, remotePath); err != nil {
+		t.Fatalf("Rename returned error %v", err)
+	}
+
+	// Send manual trigger while in 1h retry backoff; must recover immediately.
+	manual <- struct{}{}
+	waitForLog(t, handler, "sync recovered", 1)
+
+	// Send another manual trigger in normal mode with 1h debounce; must sync immediately.
+	manual <- struct{}{}
+	waitForLog(t, handler, "sync completed", 2)
+
+	cancel()
+	waitForWatchDone(t, done)
 }
