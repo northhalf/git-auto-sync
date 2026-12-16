@@ -37,10 +37,11 @@ type watcherHandle struct {
 // repositories, supports on-demand sync/resume triggers, and persists per-repository runtime status
 // to state.json via daemonstate.Recorder.
 type Manager struct {
-	mu       sync.Mutex
-	watchers map[string]*watcherHandle
-	start    func(repoPath string, envs []string) *watcherHandle
-	recorder *daemonstate.Recorder
+	mu            sync.Mutex
+	watchers      map[string]*watcherHandle
+	start         func(repoPath string, envs []string) *watcherHandle
+	recorder      *daemonstate.Recorder
+	onStateChange func()
 }
 
 // @description    Creates a new repository watcher manager.
@@ -203,27 +204,52 @@ func (m *Manager) startWatcher(repoPath string, envs []string) *watcherHandle {
 	return &watcherHandle{done: done, cancel: cancel, trigger: trigger}
 }
 
+// @description    Registers a callback invoked whenever any watcher reports a state transition.
+//
+// SetOnStateChange allows embedders (such as mobile UI bridges) to push immediate state updates
+// without polling state.json. Passing nil clears the callback.
+//
+// @param           fn  "callback invoked after a watcher reports a state change, or nil"
+func (m *Manager) SetOnStateChange(fn func()) {
+	m.mu.Lock()
+	m.onStateChange = fn
+	m.mu.Unlock()
+}
+
 // @description    Builds a watcher state callback for a repository.
 //
 // stateReporter returns a callback that records repoPath's runtime status through the manager's
-// recorder, or nil when the manager has no recorder.
+// recorder (if configured) and invokes any registered onStateChange listener, or nil when neither is
+// configured.
 //
 // @param           repoPath  "path to the repository whose status is recorded"
 //
-// @return          func(watcher.StateReport)  "state callback, or nil when no recorder is configured"
+// @return          func(watcher.StateReport)  "state callback, or nil when no recorder or listener is configured"
 func (m *Manager) stateReporter(repoPath string) func(watcher.StateReport) {
 	recorder := m.recorder
-	if recorder == nil {
+	m.mu.Lock()
+	hasListener := m.onStateChange != nil
+	m.mu.Unlock()
+	if recorder == nil && !hasListener {
 		return nil
 	}
 	return func(r watcher.StateReport) {
-		status := daemonstate.StatusRunning
-		stage := ""
-		if r.Paused {
-			status = daemonstate.StatusPaused
-			stage = r.Stage
+		if recorder != nil {
+			status := daemonstate.StatusRunning
+			stage := ""
+			if r.Paused {
+				status = daemonstate.StatusPaused
+				stage = r.Stage
+			}
+			recorder.Set(repoPath, status, stage, r.LastSyncedAt)
 		}
-		recorder.Set(repoPath, status, stage, r.LastSyncedAt)
+
+		m.mu.Lock()
+		cb := m.onStateChange
+		m.mu.Unlock()
+		if cb != nil {
+			cb()
+		}
 	}
 }
 

@@ -70,8 +70,8 @@ func Test_BridgeLifecycleAndEngine(t *testing.T) {
 		t.Fatalf("expected non-empty SSH keypair, got %+v", kp)
 	}
 
-	// Save global author & settings.
-	if err := SaveGitAuthor("Mobile User", "mobile@example.com"); err != nil {
+	// Save global author & settings (verify newline characters are stripped).
+	if err := SaveGitAuthor("Mobile\nUser", "mobile@example.com\r\n"); err != nil {
 		t.Fatalf("SaveGitAuthor failed: %v", err)
 	}
 	authorJSON, err := GetGitAuthorJSON()
@@ -82,7 +82,7 @@ func Test_BridgeLifecycleAndEngine(t *testing.T) {
 	if err := json.Unmarshal([]byte(authorJSON), &author); err != nil {
 		t.Fatal(err)
 	}
-	if author.Name != "Mobile User" || author.Email != "mobile@example.com" {
+	if author.Name != "MobileUser" || author.Email != "mobile@example.com" {
 		t.Fatalf("got author %+v", author)
 	}
 
@@ -137,7 +137,8 @@ func Test_BridgeLifecycleAndEngine(t *testing.T) {
 		t.Fatalf("got local config %+v", localCfg)
 	}
 
-	// Write a note and start engine -> watcher should sync it automatically to remote.
+	// Write a note and start engine -> watcher should sync it automatically and fire OnStateChanged.
+	beforeChanges := events.stateChanges.Load()
 	if err := os.WriteFile(filepath.Join(localRepo, "daily.md"), []byte("day 1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -168,6 +169,9 @@ func Test_BridgeLifecycleAndEngine(t *testing.T) {
 	if !synced {
 		t.Fatal("repository did not complete initial sync in time")
 	}
+	if events.stateChanges.Load() <= beforeChanges {
+		t.Fatalf("expected OnStateChanged callbacks during engine run, before=%d after=%d", beforeChanges, events.stateChanges.Load())
+	}
 
 	// Verify logs are readable.
 	logsJSON, err := ReadLogsJSON(50)
@@ -188,6 +192,17 @@ func Test_BridgeLifecycleAndEngine(t *testing.T) {
 	}
 	if IsEngineRunning() {
 		t.Fatal("IsEngineRunning = true after StopEngine")
+	}
+	stoppedDashJSON, err := GetDashboardJSON()
+	if err != nil {
+		t.Fatalf("GetDashboardJSON after StopEngine failed: %v", err)
+	}
+	var stoppedDash DashboardPayload
+	if err := json.Unmarshal([]byte(stoppedDashJSON), &stoppedDash); err != nil {
+		t.Fatal(err)
+	}
+	if stoppedDash.EngineRunning || len(stoppedDash.Repos) != 1 || stoppedDash.Repos[0].Status != "stopped" {
+		t.Fatalf("expected stopped dashboard state immediately after StopEngine, got %+v", stoppedDash)
 	}
 	if err := SyncAllOnce(); err != nil {
 		t.Fatalf("SyncAllOnce failed: %v", err)

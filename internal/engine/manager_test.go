@@ -5,12 +5,14 @@ import (
 	"errors"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	git "github.com/go-git/go-git/v5"
 	"github.com/northhalf/git-auto-sync/internal/config"
 	"github.com/northhalf/git-auto-sync/internal/logging"
+	"github.com/northhalf/git-auto-sync/internal/watcher"
 )
 
 type fakeStartCall struct {
@@ -222,5 +224,22 @@ func Test_WatchForLocalChange(t *testing.T) {
 	case <-canceled:
 	case <-time.After(2 * time.Second):
 		t.Fatal("watcher did not restart on [auto-sync] change")
+	}
+}
+
+// @description    Verifies SetOnStateChange invokes the registered listener on watcher reports.
+//
+// @param           t  "test handle used for assertions"
+func Test_SetOnStateChangeNotified(t *testing.T) {
+	mgr := &Manager{watchers: make(map[string]*watcherHandle)}
+	var calls atomic.Int32
+	mgr.SetOnStateChange(func() { calls.Add(1) })
+
+	report := mgr.stateReporter("/repo/example")
+	report(watcher.StateReport{Paused: false, LastSyncedAt: time.Now()})
+	report(watcher.StateReport{Paused: true, Stage: "rebase"})
+
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("onStateChange calls = %d, want 2", got)
 	}
 }

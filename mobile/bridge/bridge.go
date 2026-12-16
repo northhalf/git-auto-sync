@@ -213,8 +213,10 @@ func StartEngine() error {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	mgr := engine.NewManager()
+	mgr.SetOnStateChange(notifyStateChanged)
 	rt := &engineRuntime{
-		mgr:      engine.NewManager(),
+		mgr:      mgr,
 		cancel:   cancel,
 		done:     make(chan struct{}),
 		reloadCh: make(chan struct{}, 1),
@@ -308,7 +310,6 @@ func GetDashboardJSON() (string, error) {
 	}
 
 	running := IsEngineRunning()
-	now := time.Now()
 	repos := make([]DashboardRepo, 0, len(settings.Repos))
 
 	for _, repoPath := range settings.Repos {
@@ -324,7 +325,7 @@ func GetDashboardJSON() (string, error) {
 			if st.Status == daemonstate.StatusPaused {
 				item.Status = string(daemonstate.StatusPaused)
 				item.Stage = st.Stage
-			} else if running || !st.IsStale(now) {
+			} else if running {
 				item.Status = string(st.Status)
 				item.Stage = st.Stage
 			}
@@ -650,6 +651,17 @@ func GetGitAuthorJSON() (string, error) {
 	return string(data), nil
 }
 
+// @description    Strips CR/LF characters so single-line Git config values cannot inject extra directives.
+//
+// @param           s       "raw user input"
+//
+// @return          string  "trimmed single-line string"
+func sanitizeGitConfigLineValue(s string) string {
+	s = strings.ReplaceAll(s, "\r", "")
+	s = strings.ReplaceAll(s, "\n", "")
+	return strings.TrimSpace(s)
+}
+
 // @description    Persists the global Git author name and email to the mobile .gitconfig file.
 //
 // @param           name   "Git commit author/committer display name"
@@ -665,7 +677,7 @@ func SaveGitAuthor(name, email string) error {
 	root := dataRoot
 	mu.RUnlock()
 
-	content := fmt.Sprintf("[user]\n\tname = %s\n\temail = %s\n", strings.TrimSpace(name), strings.TrimSpace(email))
+	content := fmt.Sprintf("[user]\n\tname = %s\n\temail = %s\n", sanitizeGitConfigLineValue(name), sanitizeGitConfigLineValue(email))
 	if err := os.WriteFile(filepath.Join(root, ".gitconfig"), []byte(content), 0o600); err != nil {
 		return err
 	}
