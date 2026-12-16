@@ -5,5 +5,9 @@ dist/
 # temporary files
 .tmp/
 
+# GUI frontend build artifacts
+gui/frontend/node_modules/
+gui/frontend/dist/
+
 # codegraph index
 .codegraph/

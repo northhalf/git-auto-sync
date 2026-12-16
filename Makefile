@@ -8,8 +8,10 @@ export GOOS
 
 ifeq ($(GOOS),windows)
 	EXE := .exe
+	GUI_LDFLAGS := -H windowsgui
 else
 	EXE :=
+	GUI_LDFLAGS :=
 endif
 
 # Release builds strip debug symbols and the DWARF table with `-s -w` to shrink the binaries. Set
@@ -25,3 +27,8 @@ install:
 	mkdir -p $(INSTALL_DIR)
 	go build -ldflags "$(LDFLAGS)" -o $(INSTALL_DIR)/git-auto-sync$(EXE) .
 	cd daemon && go build -ldflags "$(LDFLAGS)" -o $(INSTALL_DIR)/git-auto-sync-daemon$(EXE) .
+
+gui:
+	mkdir -p $(INSTALL_DIR)
+	cd gui/frontend && npm install && npm run build
+	cd gui && go build -tags production -ldflags "$(LDFLAGS) $(GUI_LDFLAGS)" -o $(INSTALL_DIR)/git-auto-sync-gui$(EXE) .
