@@ -82,6 +82,7 @@ fun ReposScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var showCloneDialog by remember { mutableStateOf(false) }
     var isCloning by remember { mutableStateOf(false) }
+    var isSyncingAll by remember { mutableStateOf(false) }
     var localConfigRepo by remember { mutableStateOf<DashboardRepo?>(null) }
     var busyRepo by remember { mutableStateOf<String?>(null) }
 
@@ -115,14 +116,32 @@ fun ReposScreen(
             item {
                 ServiceStatusCard(
                     running = dashboard.engineRunning,
+                    syncingAll = isSyncingAll,
                     onStart = { SyncForegroundService.start(context) },
                     onStop = { SyncForegroundService.stop(context) },
                     onSyncAll = {
-                        scope.launch {
-                            dashboard.repos.forEach { repo ->
-                                BridgeController.triggerSync(repo.path)
+                        if (dashboard.repos.isEmpty()) {
+                            onMessage("No repositories configured")
+                        } else if (!isSyncingAll) {
+                            scope.launch {
+                                isSyncingAll = true
+                                try {
+                                    BridgeController.syncAllSafe()
+                                        .onSuccess {
+                                            val runningNow = BridgeController.dashboard.value.engineRunning
+                                            onMessage(
+                                                if (runningNow) {
+                                                    "Sync requested for all repositories"
+                                                } else {
+                                                    "Synced all repositories"
+                                                }
+                                            )
+                                        }
+                                        .onFailure { onMessage(it.message ?: "Sync failed") }
+                                } finally {
+                                    isSyncingAll = false
+                                }
                             }
-                            onMessage("Sync requested for all repositories")
                         }
                     }
                 )
@@ -270,6 +289,7 @@ fun ReposScreen(
 @Composable
 private fun ServiceStatusCard(
     running: Boolean,
+    syncingAll: Boolean,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onSyncAll: () -> Unit
@@ -309,7 +329,7 @@ private fun ServiceStatusCard(
                         Text(stringResource(R.string.btn_stop))
                     }
                 }
-                OutlinedButton(onClick = onSyncAll) {
+                OutlinedButton(onClick = onSyncAll, enabled = !syncingAll) {
                     Icon(Icons.Filled.Sync, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
                     Text(stringResource(R.string.btn_sync_all))
