@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -736,8 +737,10 @@ func writeFileWithPerm(dst string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	if err := os.Chmod(tmpName, perm); err != nil {
-		cleanup()
-		return err
+		if runtime.GOOS != "android" && !errors.Is(err, os.ErrPermission) {
+			cleanup()
+			return err
+		}
 	}
 	if err := os.Rename(tmpName, dst); err != nil {
 		cleanup()

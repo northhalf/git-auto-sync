@@ -6,6 +6,8 @@ import (
 	"strings"
 )
 
+const maxDiffEditDistance = 2048
+
 type editHunk struct {
 	baseStart int
 	baseEnd   int
@@ -46,8 +48,14 @@ func merge3Text(base, ours, theirs []byte) ([]byte, bool) {
 	oursLines := splitLinesPreserve(string(ours))
 	theirsLines := splitLinesPreserve(string(theirs))
 
-	oursHunks := diffHunks(baseLines, oursLines)
-	theirsHunks := diffHunks(baseLines, theirsLines)
+	oursHunks, ok := diffHunks(baseLines, oursLines)
+	if !ok {
+		return nil, true
+	}
+	theirsHunks, ok := diffHunks(baseLines, theirsLines)
+	if !ok {
+		return nil, true
+	}
 
 	var out []string
 	basePos := 0
@@ -196,17 +204,25 @@ func splitLinesPreserve(s string) []string {
 
 // @description    Computes minimal base->target line replacement hunks using Myers' diff algorithm.
 //
+// diffHunks bounds edit distance by maxDiffEditDistance to avoid unbounded memory allocation on
+// large divergent files on constrained mobile devices.
+//
 // @param           base    "base lines"
 //
 // @param           target  "modified lines"
 //
 // @return          []editHunk  "ordered list of edit hunks"
-func diffHunks(base, target []string) []editHunk {
+//
+// @return          bool        "false when edit distance exceeds maxDiffEditDistance"
+func diffHunks(base, target []string) ([]editHunk, bool) {
 	n := len(base)
 	m := len(target)
 	maxD := n + m
+	if maxD > maxDiffEditDistance {
+		maxD = maxDiffEditDistance
+	}
 	offset := maxD
-	v := make([]int, 2*maxD+1)
+	v := make([]int, 2*offset+1)
 	trace := make([][]int, 0, maxD+1)
 
 	for d := 0; d <= maxD; d++ {
@@ -227,11 +243,11 @@ func diffHunks(base, target []string) []editHunk {
 			}
 			v[offset+k] = x
 			if x >= n && y >= m {
-				return extractHunks(base, target, trace, d, offset)
+				return extractHunks(base, target, trace, d, offset), true
 			}
 		}
 	}
-	return nil
+	return nil, false
 }
 
 // @description    Backtracks a Myers diff trace into grouped editHunk operations.

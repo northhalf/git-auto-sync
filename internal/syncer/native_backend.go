@@ -137,6 +137,9 @@ func (b *NativeBackend) Commit(logger *slog.Logger, repoConfig config.RepoConfig
 
 	// Check tracked index entries for modifications or deletions.
 	for name, entry := range indexByName {
+		if entry.Mode == filemode.Submodule {
+			continue
+		}
 		absPath := filepath.Join(repoPath, filepath.FromSlash(name))
 		info, present := worktreeFiles[name]
 		if !present {

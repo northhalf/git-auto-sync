@@ -1,6 +1,7 @@
 package syncer
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -301,5 +302,21 @@ func assertGitFsckClean(t *testing.T, repoPath string) {
 	cmd := exec.Command("git", "-C", repoPath, "fsck", "--strict")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git fsck failed: %v\n%s", err, out)
+	}
+}
+
+// @description    Verifies merge3Text safely flags conflict when edit distance exceeds maxDiffEditDistance.
+//
+// @param           t  "test handle used for assertions"
+func Test_Merge3TextCapsLargeEditDistance(t *testing.T) {
+	var baseBuf, oursBuf, theirsBuf strings.Builder
+	for i := 0; i < 2500; i++ {
+		fmt.Fprintf(&baseBuf, "base-%d\n", i)
+		fmt.Fprintf(&oursBuf, "ours-%d\n", i)
+		fmt.Fprintf(&theirsBuf, "theirs-%d\n", i)
+	}
+	merged, conflict := merge3Text([]byte(baseBuf.String()), []byte(oursBuf.String()), []byte(theirsBuf.String()))
+	if !conflict {
+		t.Fatalf("expected conflict=true for >maxDiffEditDistance input, got merged len=%d", len(merged))
 	}
 }

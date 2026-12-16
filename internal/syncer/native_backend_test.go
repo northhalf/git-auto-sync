@@ -16,6 +16,9 @@ import (
 	"testing"
 
 	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
+	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/northhalf/git-auto-sync/internal/config"
 )
 
@@ -298,6 +301,69 @@ func Test_NativeBackendAutoSyncAndCloneLFS(t *testing.T) {
 	}
 	assertGitFsckClean(t, cloneA)
 	assertGitFsckClean(t, cloneB)
+}
+
+// @description    Verifies NativeBackend.Commit preserves uninitialized submodule entries missing on disk.
+//
+// @param           t  "test handle used for repository setup and assertions"
+func Test_NativeBackendCommitPreservesUninitializedSubmodule(t *testing.T) {
+	repoPath := t.TempDir()
+	mustGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repoPath}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+	}
+	mustGit("init")
+	mustGit("config", "user.email", "test@example.com")
+	mustGit("config", "user.name", "Test User")
+	if err := os.WriteFile(filepath.Join(repoPath, "a.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit("add", "a.txt")
+	mustGit("commit", "-m", "base")
+
+	// Inject an uninitialized submodule entry (absent from working tree) into the Git index.
+	repo, err := git.PlainOpen(repoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := repo.Storer.Index()
+	if err != nil {
+		t.Fatal(err)
+	}
+	subHash := plumbing.NewHash("1111111111111111111111111111111111111111")
+	idx.Entries = append(idx.Entries, &index.Entry{
+		Name: "vendor/sub",
+		Mode: filemode.Submodule,
+		Hash: subHash,
+	})
+	if err := repo.Storer.SetIndex(idx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(repoPath, "b.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nb := NewNativeBackend(nil)
+	if err := nb.Commit(slog.Default(), config.RepoConfig{RepoPath: repoPath}); err != nil {
+		t.Fatalf("Commit failed: %v", err)
+	}
+
+	updatedIdx, err := repo.Storer.Index()
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundSub := false
+	for _, e := range updatedIdx.Entries {
+		if e.Name == "vendor/sub" && e.Mode == filemode.Submodule && e.Hash == subHash {
+			foundSub = true
+		}
+	}
+	if !foundSub {
+		t.Fatalf("uninitialized submodule entry was dropped during Commit")
+	}
 }
 
 // @description    Asserts git status --porcelain reports an empty working tree.

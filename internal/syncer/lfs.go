@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -29,6 +30,7 @@ const (
 	lfsMaxPointerBytes = 1024
 	lfsHTTPTimeout     = 2 * time.Minute
 	lfsMediaType       = "application/vnd.git-lfs+json"
+	lfsBatchMaxObjects = 100
 )
 
 // LFSPointer represents a parsed Git LFS v1 pointer file referencing a SHA-256 content object.
@@ -607,7 +609,7 @@ func localRemoteLFSObjectsDir(remoteURL string) (string, bool) {
 	return filepath.Join(dir, "lfs", "objects"), true
 }
 
-// @description    Collects LFS pointer entries introduced by commits in headHash not in upstreamHash.
+// @description    Collects LFS pointer entries introduced by commits reachable from headHash and not upstreamHash.
 //
 // @param           repo          "opened Git repository"
 //
@@ -615,19 +617,10 @@ func localRemoteLFSObjectsDir(remoteURL string) (string, bool) {
 //
 // @param           upstreamHash  "upstream commit hash, or zero hash if none"
 //
-// @return          []LFSPointer  "unique LFS pointers whose blobs changed or were added locally"
+// @return          []LFSPointer  "unique LFS pointers across unpushed commits"
 //
 // @return          error         "nil on success, or a Git object lookup error"
 func collectUnpushedLFSPointers(repo *git.Repository, headHash, upstreamHash plumbing.Hash) ([]LFSPointer, error) {
-	headCommit, err := repo.CommitObject(headHash)
-	if err != nil {
-		return nil, err
-	}
-	headTree, err := headCommit.Tree()
-	if err != nil {
-		return nil, err
-	}
-
 	existing := make(map[string]struct{})
 	if !upstreamHash.IsZero() {
 		if upCommit, err := repo.CommitObject(upstreamHash); err == nil {
@@ -640,14 +633,53 @@ func collectUnpushedLFSPointers(repo *git.Repository, headHash, upstreamHash plu
 		}
 	}
 
-	allPtrs, err := collectTreeLFSPointers(headTree, nil)
-	if err != nil {
-		return nil, err
-	}
+	seenOID := make(map[string]struct{})
 	var pending []LFSPointer
-	for _, p := range allPtrs {
-		if _, ok := existing[p.OID]; !ok {
+
+	// Walk unpushed commits (breadth-first from HEAD stopping at upstreamHash) so intermediate
+	// commits' LFS objects are uploaded alongside HEAD's objects.
+	const maxUnpushedCommitScan = 512
+	visited := map[plumbing.Hash]struct{}{upstreamHash: {}}
+	queue := []plumbing.Hash{headHash}
+
+	for len(queue) > 0 && len(visited) <= maxUnpushedCommitScan {
+		curHash := queue[0]
+		queue = queue[1:]
+		if curHash.IsZero() {
+			continue
+		}
+		if _, seen := visited[curHash]; seen {
+			continue
+		}
+		visited[curHash] = struct{}{}
+
+		c, err := repo.CommitObject(curHash)
+		if err != nil {
+			return nil, err
+		}
+		t, err := c.Tree()
+		if err != nil {
+			return nil, err
+		}
+		ptrs, err := collectTreeLFSPointers(t, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range ptrs {
+			if _, ok := existing[p.OID]; ok {
+				continue
+			}
+			if _, dup := seenOID[p.OID]; dup {
+				continue
+			}
+			seenOID[p.OID] = struct{}{}
 			pending = append(pending, p)
+		}
+
+		for _, parentHash := range c.ParentHashes {
+			if _, seen := visited[parentHash]; !seen {
+				queue = append(queue, parentHash)
+			}
 		}
 	}
 	return pending, nil
@@ -795,26 +827,29 @@ func lfsUploadObjects(
 		return err
 	}
 
-	resp, err := lfsCallBatchAPI(ctx, endpoint, "upload", localMissing, headers, basicUser, basicPass)
-	if err != nil {
-		return err
-	}
-
 	client := &http.Client{Timeout: lfsHTTPTimeout}
-	for _, obj := range resp.Objects {
-		if obj.Error != nil {
-			return fmt.Errorf("LFS upload object %s rejected (%d): %s", obj.OID, obj.Error.Code, obj.Error.Message)
-		}
-		uploadAction, needsUpload := obj.Actions["upload"]
-		if !needsUpload {
-			continue
-		}
-		if err := lfsPutObjectFile(ctx, client, uploadAction, lfsObjectPath(repoPath, obj.OID), obj.Size, basicUser, basicPass); err != nil {
+	for start := 0; start < len(localMissing); start += lfsBatchMaxObjects {
+		end := min(start+lfsBatchMaxObjects, len(localMissing))
+		chunk := localMissing[start:end]
+		resp, err := lfsCallBatchAPI(ctx, endpoint, "upload", chunk, headers, basicUser, basicPass)
+		if err != nil {
 			return err
 		}
-		if verifyAction, hasVerify := obj.Actions["verify"]; hasVerify {
-			if err := lfsPostVerify(ctx, client, verifyAction, LFSPointer{OID: obj.OID, Size: obj.Size}, basicUser, basicPass); err != nil {
+		for _, obj := range resp.Objects {
+			if obj.Error != nil {
+				return fmt.Errorf("LFS upload object %s rejected (%d): %s", obj.OID, obj.Error.Code, obj.Error.Message)
+			}
+			uploadAction, needsUpload := obj.Actions["upload"]
+			if !needsUpload {
+				continue
+			}
+			if err := lfsPutObjectFile(ctx, client, endpoint, uploadAction, lfsObjectPath(repoPath, obj.OID), obj.Size, basicUser, basicPass); err != nil {
 				return err
+			}
+			if verifyAction, hasVerify := obj.Actions["verify"]; hasVerify {
+				if err := lfsPostVerify(ctx, client, endpoint, verifyAction, LFSPointer{OID: obj.OID, Size: obj.Size}, basicUser, basicPass); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -888,22 +923,25 @@ func lfsDownloadObjects(
 		return err
 	}
 
-	resp, err := lfsCallBatchAPI(ctx, endpoint, "download", missing, headers, basicUser, basicPass)
-	if err != nil {
-		return err
-	}
-
 	client := &http.Client{Timeout: lfsHTTPTimeout}
-	for _, obj := range resp.Objects {
-		if obj.Error != nil {
-			return fmt.Errorf("LFS download object %s error (%d): %s", obj.OID, obj.Error.Code, obj.Error.Message)
-		}
-		dlAction, ok := obj.Actions["download"]
-		if !ok {
-			continue
-		}
-		if err := lfsFetchAndVerifyObject(ctx, client, dlAction, repoPath, LFSPointer{OID: obj.OID, Size: obj.Size}, basicUser, basicPass); err != nil {
+	for start := 0; start < len(missing); start += lfsBatchMaxObjects {
+		end := min(start+lfsBatchMaxObjects, len(missing))
+		chunk := missing[start:end]
+		resp, err := lfsCallBatchAPI(ctx, endpoint, "download", chunk, headers, basicUser, basicPass)
+		if err != nil {
 			return err
+		}
+		for _, obj := range resp.Objects {
+			if obj.Error != nil {
+				return fmt.Errorf("LFS download object %s error (%d): %s", obj.OID, obj.Error.Code, obj.Error.Message)
+			}
+			dlAction, ok := obj.Actions["download"]
+			if !ok {
+				continue
+			}
+			if err := lfsFetchAndVerifyObject(ctx, client, endpoint, dlAction, repoPath, LFSPointer{OID: obj.OID, Size: obj.Size}, basicUser, basicPass); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -1034,11 +1072,29 @@ func lfsCallBatchAPI(
 	return &decoded, nil
 }
 
+// @description    Reports whether two URLs share the same scheme and host origin.
+//
+// @param           a     "first HTTP or HTTPS URL"
+//
+// @param           b     "second HTTP or HTTPS URL"
+//
+// @return          bool  "true when both URLs parse cleanly and share scheme and host"
+func isSameOrigin(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	if errA != nil || errB != nil || ua.Host == "" || ub.Host == "" {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+
 // @description    Uploads one local LFS object via HTTP PUT to the Batch API action href.
 //
 // @param           ctx        "context limiting upload request"
 //
 // @param           client     "HTTP client"
+//
+// @param           endpoint   "originating LFS Batch API endpoint URL"
 //
 // @param           action     "upload action href and headers"
 //
@@ -1054,6 +1110,7 @@ func lfsCallBatchAPI(
 func lfsPutObjectFile(
 	ctx context.Context,
 	client *http.Client,
+	endpoint string,
 	action lfsBatchAction,
 	objPath string,
 	size int64,
@@ -1074,7 +1131,7 @@ func lfsPutObjectFile(
 	for k, v := range action.Header {
 		req.Header.Set(k, v)
 	}
-	if req.Header.Get("Authorization") == "" && (basicUser != "" || basicPass != "") {
+	if req.Header.Get("Authorization") == "" && (basicUser != "" || basicPass != "") && isSameOrigin(endpoint, action.Href) {
 		req.SetBasicAuth(basicUser, basicPass)
 	}
 
@@ -1096,6 +1153,8 @@ func lfsPutObjectFile(
 //
 // @param           client     "HTTP client"
 //
+// @param           endpoint   "originating LFS Batch API endpoint URL"
+//
 // @param           action     "verify action href and headers"
 //
 // @param           ptr        "LFS pointer payload"
@@ -1108,6 +1167,7 @@ func lfsPutObjectFile(
 func lfsPostVerify(
 	ctx context.Context,
 	client *http.Client,
+	endpoint string,
 	action lfsBatchAction,
 	ptr LFSPointer,
 	basicUser, basicPass string,
@@ -1125,7 +1185,7 @@ func lfsPostVerify(
 	for k, v := range action.Header {
 		req.Header.Set(k, v)
 	}
-	if req.Header.Get("Authorization") == "" && (basicUser != "" || basicPass != "") {
+	if req.Header.Get("Authorization") == "" && (basicUser != "" || basicPass != "") && isSameOrigin(endpoint, action.Href) {
 		req.SetBasicAuth(basicUser, basicPass)
 	}
 
@@ -1147,6 +1207,8 @@ func lfsPostVerify(
 //
 // @param           client     "HTTP client"
 //
+// @param           endpoint   "originating LFS Batch API endpoint URL"
+//
 // @param           action     "download action href and headers"
 //
 // @param           repoPath   "path to the repository root"
@@ -1161,6 +1223,7 @@ func lfsPostVerify(
 func lfsFetchAndVerifyObject(
 	ctx context.Context,
 	client *http.Client,
+	endpoint string,
 	action lfsBatchAction,
 	repoPath string,
 	ptr LFSPointer,
@@ -1173,7 +1236,7 @@ func lfsFetchAndVerifyObject(
 	for k, v := range action.Header {
 		req.Header.Set(k, v)
 	}
-	if req.Header.Get("Authorization") == "" && (basicUser != "" || basicPass != "") {
+	if req.Header.Get("Authorization") == "" && (basicUser != "" || basicPass != "") && isSameOrigin(endpoint, action.Href) {
 		req.SetBasicAuth(basicUser, basicPass)
 	}
 
