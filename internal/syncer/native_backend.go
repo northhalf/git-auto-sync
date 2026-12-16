@@ -127,7 +127,7 @@ func (b *NativeBackend) Commit(logger *slog.Logger, repoConfig config.RepoConfig
 		indexByName[name] = &copied
 	}
 
-	worktreeFiles, err := walkEligibleWorktreeFiles(repoPath)
+	worktreeFiles, err := walkEligibleWorktreeFiles(repoPath, checker)
 	if err != nil {
 		logger.Error("commit failed", "operation", "walk worktree", "error", err)
 		return err
@@ -738,14 +738,16 @@ func smudgeWorktreePointers(repoPath string, tree *object.Tree, matcher *lfsAttr
 	})
 }
 
-// @description    Walks repoPath collecting regular files and symlinks while skipping .git and nested Git repos.
+// @description    Walks repoPath collecting regular files and symlinks while skipping .git, nested Git repos, and ignored directories.
 //
-// @param           repoPath            "repository root path"
+// @param           repoPath  "repository root path"
+//
+// @param           checker   "optional cached ignore checker used to prune ignored directories without tracked files"
 //
 // @return          map[string]os.FileInfo  "file metadata keyed by slash-separated repo-relative path"
 //
 // @return          error                   "nil on success, or a directory walk error"
-func walkEligibleWorktreeFiles(repoPath string) (map[string]os.FileInfo, error) {
+func walkEligibleWorktreeFiles(repoPath string, checker *IgnoreChecker) (map[string]os.FileInfo, error) {
 	files := make(map[string]os.FileInfo)
 	err := filepath.WalkDir(repoPath, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -765,6 +767,9 @@ func walkEligibleWorktreeFiles(repoPath string) (map[string]os.FileInfo, error) 
 				return filepath.SkipDir
 			}
 			if _, nestedErr := os.Stat(filepath.Join(p, ".git")); nestedErr == nil {
+				return filepath.SkipDir
+			}
+			if checker != nil && checker.ShouldIgnoreDir(rel) {
 				return filepath.SkipDir
 			}
 			return nil

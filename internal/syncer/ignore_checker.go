@@ -3,6 +3,7 @@ package syncer
 import (
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -18,6 +19,7 @@ type IgnoreChecker struct {
 	repoPath         string
 	resolvedRepoPath string
 	tracked          map[string]struct{}
+	trackedDirs      map[string]struct{}
 	matcher          gitignore.Matcher
 }
 
@@ -55,8 +57,16 @@ func NewIgnoreChecker(repoPath string) (*IgnoreChecker, error) {
 	}
 
 	tracked := make(map[string]struct{}, len(index.Entries))
+	trackedDirs := make(map[string]struct{})
 	for _, entry := range index.Entries {
-		tracked[filepath.ToSlash(entry.Name)] = struct{}{}
+		name := filepath.ToSlash(entry.Name)
+		tracked[name] = struct{}{}
+		for dir := path.Dir(name); dir != "." && dir != "/"; dir = path.Dir(dir) {
+			if _, seen := trackedDirs[dir]; seen {
+				break
+			}
+			trackedDirs[dir] = struct{}{}
+		}
 	}
 
 	w, err := repo.Worktree()
@@ -75,6 +85,7 @@ func NewIgnoreChecker(repoPath string) (*IgnoreChecker, error) {
 		repoPath:         repoPath,
 		resolvedRepoPath: resolvedRepoPath,
 		tracked:          tracked,
+		trackedDirs:      trackedDirs,
 		matcher:          matcher,
 	}, nil
 }
@@ -162,6 +173,37 @@ func (c *IgnoreChecker) ShouldIgnore(filePath string) (bool, error) {
 	}
 
 	return c.matcher.Match(strings.Split(relativePath, "/"), false), nil
+}
+
+// @description    Reports whether an entire directory can be pruned while walking the worktree.
+//
+// ShouldIgnoreDir returns false if any entry in the cached Git index resides under dirPath so
+// tracked files inside ignored directories remain inspected. Otherwise it prunes .git metadata,
+// OS-hidden directories, and directories matched by gitignore rules. Dot-prefixed directories that
+// are not OS-hidden or gitignored are kept eligible so ShouldIgnore exceptions (.github, .example)
+// can still be evaluated per file.
+//
+// @param           dirPath  "absolute or repository-relative directory path to inspect"
+//
+// @return          bool     "true when descending into dirPath cannot yield eligible or tracked files"
+func (c *IgnoreChecker) ShouldIgnoreDir(dirPath string) bool {
+	if c == nil || strings.TrimSpace(dirPath) == "" {
+		return false
+	}
+	repoPath, absPath, relativePath, err := c.resolvePath(dirPath)
+	if err != nil || relativePath == "." || relativePath == ".." || strings.HasPrefix(relativePath, "../") {
+		return false
+	}
+	if _, hasTracked := c.trackedDirs[relativePath]; hasTracked {
+		return false
+	}
+	if relativePath == ".git" || strings.HasPrefix(relativePath, ".git/") {
+		return true
+	}
+	if isHiddenByOS(repoPath, absPath) {
+		return true
+	}
+	return c.matcher.Match(strings.Split(relativePath, "/"), true)
 }
 
 // @description    Resolves a file path against the configured and physical repository roots.

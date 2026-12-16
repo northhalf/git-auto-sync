@@ -3,6 +3,7 @@ package syncer
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/transport"
@@ -413,7 +415,11 @@ type lfsSSHAuthResponse struct {
 	Header map[string]string `json:"header"`
 }
 
+const lfsSSHAuthTimeout = 30 * time.Second
+
 // @description    Executes git-lfs-authenticate over SSH to obtain a temporary LFS endpoint and auth headers.
+//
+// @param           ctx             "context bounding the SSH dial, handshake, and command execution"
 //
 // @param           remoteURL       "SSH remote URL"
 //
@@ -431,12 +437,22 @@ type lfsSSHAuthResponse struct {
 //
 // @return          error              "nil on success, or an SSH, command, or JSON decode error"
 func lfsAuthenticateSSH(
+	ctx context.Context,
 	remoteURL string,
 	creds *Credentials,
 	knownHostsPath string,
 	strict bool,
 	operation string,
 ) (string, map[string]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, lfsSSHAuthTimeout)
+		defer cancel()
+	}
+
 	sshUser, hostPort, repoPath, ok := parseSSHRemote(remoteURL)
 	if !ok {
 		return "", nil, errors.New("not an SSH remote URL")
@@ -456,16 +472,36 @@ func lfsAuthenticateSSH(
 		User:            sshUser,
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: tofuHostKeyCallback(knownHostsPath, strict),
+		Timeout:         lfsSSHAuthTimeout,
 	}
 
-	conn, err := ssh.Dial("tcp", hostPort, clientCfg)
+	dialer := &net.Dialer{Timeout: lfsSSHAuthTimeout}
+	rawConn, err := dialer.DialContext(ctx, "tcp", hostPort)
 	if err != nil {
 		return "", nil, fmt.Errorf("ssh dial for LFS authenticate: %w", err)
 	}
+	if deadline, hasDeadline := ctx.Deadline(); hasDeadline {
+		_ = rawConn.SetDeadline(deadline)
+	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = rawConn.Close() })
+	defer stopCancel()
+
+	sshConn, chans, reqs, err := ssh.NewClientConn(rawConn, hostPort, clientCfg)
+	if err != nil {
+		_ = rawConn.Close()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", nil, fmt.Errorf("ssh dial for LFS authenticate: %w", ctxErr)
+		}
+		return "", nil, fmt.Errorf("ssh dial for LFS authenticate: %w", err)
+	}
+	conn := ssh.NewClient(sshConn, chans, reqs)
 	defer func() { _ = conn.Close() }()
 
 	session, err := conn.NewSession()
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", nil, fmt.Errorf("ssh session for LFS authenticate: %w", ctxErr)
+		}
 		return "", nil, fmt.Errorf("ssh session for LFS authenticate: %w", err)
 	}
 	defer func() { _ = session.Close() }()
@@ -475,6 +511,9 @@ func lfsAuthenticateSSH(
 	session.Stderr = &stderr
 	cmd := fmt.Sprintf("git-lfs-authenticate %s %s", shellQuoteSingle(repoPath), operation)
 	if err := session.Run(cmd); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", nil, fmt.Errorf("git-lfs-authenticate canceled: %w", ctxErr)
+		}
 		return "", nil, fmt.Errorf("git-lfs-authenticate failed: %w (%s)", err, strings.TrimSpace(stderr.String()))
 	}
 

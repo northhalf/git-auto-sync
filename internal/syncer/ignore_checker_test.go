@@ -285,3 +285,121 @@ func Test_IgnoreChecker_NonGitDirectory(t *testing.T) {
 		t.Fatalf("assertion failed: err != nil")
 	}
 }
+
+// @description    Verifies ShouldIgnoreDir prunes gitignored directories while preserving tracked and negated paths.
+//
+// @param           t  "test handle used to initialize a repository and assert directory pruning behavior"
+func Test_IgnoreChecker_ShouldIgnoreDir(t *testing.T) {
+	repoPath := t.TempDir()
+	repo, err := git.PlainInit(repoPath, false)
+	if err != nil {
+		t.Fatalf("init repo: %v", err)
+	}
+
+	gitignoreContent := "node_modules/\nignored_with_tracked/\nlogs/*\n!logs/keep.log\n"
+	if err := os.WriteFile(filepath.Join(repoPath, ".gitignore"), []byte(gitignoreContent), 0o600); err != nil {
+		t.Fatalf("write .gitignore: %v", err)
+	}
+	for _, dir := range []string{"node_modules", "ignored_with_tracked", "logs", ".custom"} {
+		if err := os.MkdirAll(filepath.Join(repoPath, dir), 0o700); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repoPath, "ignored_with_tracked", "keep.txt"), []byte("tracked"), 0o600); err != nil {
+		t.Fatalf("write tracked file: %v", err)
+	}
+
+	wt, err := repo.Worktree()
+	if err != nil {
+		t.Fatalf("worktree: %v", err)
+	}
+	if _, err := wt.Add("ignored_with_tracked/keep.txt"); err != nil {
+		t.Fatalf("stage tracked file: %v", err)
+	}
+
+	checker, err := NewIgnoreChecker(repoPath)
+	if err != nil {
+		t.Fatalf("NewIgnoreChecker: %v", err)
+	}
+
+	if !checker.ShouldIgnoreDir("node_modules") {
+		t.Fatal("expected gitignored node_modules dir to be ignored")
+	}
+	if checker.ShouldIgnoreDir("ignored_with_tracked") {
+		t.Fatal("expected gitignored dir containing tracked file not to be skipped")
+	}
+	if checker.ShouldIgnoreDir("logs") {
+		t.Fatal("expected dir matched only by logs/* not to be skipped so negation rules work")
+	}
+	if checker.ShouldIgnoreDir(".custom") {
+		t.Fatal("expected non-gitignored dot-prefixed dir not to be skipped prematurely")
+	}
+}
+
+// @description    Verifies walkEligibleWorktreeFiles prunes ignored directories while retaining tracked and exception files.
+//
+// @param           t  "test handle used to assert worktree walk pruning"
+func Test_WalkEligibleWorktreeFiles_SkipsIgnoredDirs(t *testing.T) {
+	repoPath := t.TempDir()
+	repo, err := git.PlainInit(repoPath, false)
+	if err != nil {
+		t.Fatalf("init repo: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(repoPath, ".gitignore"), []byte("node_modules/\n"), 0o600); err != nil {
+		t.Fatalf("write .gitignore: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(repoPath, "node_modules", "pkg"), 0o700); err != nil {
+		t.Fatalf("mkdir node_modules/pkg: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repoPath, "node_modules", "pkg", "index.js"), []byte("console.log(1)"), 0o600); err != nil {
+		t.Fatalf("write ignored js: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repoPath, "node_modules", "tracked.txt"), []byte("keep"), 0o600); err != nil {
+		t.Fatalf("write tracked file under ignored dir: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(repoPath, ".custom"), 0o700); err != nil {
+		t.Fatalf("mkdir .custom: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repoPath, ".custom", ".env.example"), []byte("KEY=VAL"), 0o600); err != nil {
+		t.Fatalf("write .env.example: %v", err)
+	}
+
+	// Stage node_modules/tracked.txt directly, and walk an untracked-only ignored subdir in parallel.
+	if err := os.MkdirAll(filepath.Join(repoPath, "build", "nested"), 0o700); err != nil {
+		t.Fatalf("mkdir build/nested: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repoPath, ".gitignore"), []byte("node_modules/\nbuild/\n"), 0o600); err != nil {
+		t.Fatalf("update .gitignore: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repoPath, "build", "nested", "out.bin"), []byte("bin"), 0o600); err != nil {
+		t.Fatalf("write out.bin: %v", err)
+	}
+
+	wt, err := repo.Worktree()
+	if err != nil {
+		t.Fatalf("worktree: %v", err)
+	}
+	if _, err := wt.Add("node_modules/tracked.txt"); err != nil {
+		t.Fatalf("stage tracked file: %v", err)
+	}
+
+	checker, err := NewIgnoreChecker(repoPath)
+	if err != nil {
+		t.Fatalf("NewIgnoreChecker: %v", err)
+	}
+	files, err := walkEligibleWorktreeFiles(repoPath, checker)
+	if err != nil {
+		t.Fatalf("walkEligibleWorktreeFiles: %v", err)
+	}
+
+	if _, ok := files["build/nested/out.bin"]; ok {
+		t.Fatal("expected files inside pruned build/ directory to be skipped")
+	}
+	if _, ok := files["node_modules/tracked.txt"]; !ok {
+		t.Fatal("expected tracked file inside node_modules/ to remain visible")
+	}
+	if _, ok := files[".custom/.env.example"]; !ok {
+		t.Fatal("expected .env.example inside dot-prefixed directory to remain visible")
+	}
+}

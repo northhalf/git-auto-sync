@@ -821,7 +821,7 @@ func lfsUploadObjects(
 	}
 
 	endpoint, headers, basicUser, basicPass, err := resolveLFSBatchAuth(
-		repoPath, remoteName, remoteURL, "upload", creds, knownHostsPath, strictHostKey,
+		ctx, repoPath, remoteName, remoteURL, "upload", creds, knownHostsPath, strictHostKey,
 	)
 	if err != nil {
 		return err
@@ -917,7 +917,7 @@ func lfsDownloadObjects(
 	}
 
 	endpoint, headers, basicUser, basicPass, err := resolveLFSBatchAuth(
-		repoPath, remoteName, remoteURL, "download", creds, knownHostsPath, strictHostKey,
+		ctx, repoPath, remoteName, remoteURL, "download", creds, knownHostsPath, strictHostKey,
 	)
 	if err != nil {
 		return err
@@ -951,6 +951,8 @@ func lfsDownloadObjects(
 
 // @description    Resolves the LFS HTTPS endpoint, headers, and basic credentials for Batch API requests.
 //
+// @param           ctx             "context limiting SSH LFS authentication operations"
+//
 // @param           repoPath        "path to the repository root"
 //
 // @param           remoteName      "configured remote name"
@@ -975,6 +977,7 @@ func lfsDownloadObjects(
 //
 // @return          err        error              "nil on success, or an endpoint/authentication error"
 func resolveLFSBatchAuth(
+	ctx context.Context,
 	repoPath, remoteName, remoteURL, operation string,
 	creds *Credentials,
 	knownHostsPath string,
@@ -992,7 +995,7 @@ func resolveLFSBatchAuth(
 	}
 
 	if _, _, _, isSSH := parseSSHRemote(remoteURL); isSSH {
-		ep, hdrs, err := lfsAuthenticateSSH(remoteURL, creds, knownHostsPath, strictHostKey, operation)
+		ep, hdrs, err := lfsAuthenticateSSH(ctx, remoteURL, creds, knownHostsPath, strictHostKey, operation)
 		if err != nil {
 			return "", nil, "", "", err
 		}
