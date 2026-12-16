@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -290,12 +291,49 @@ func (m *Manager) RestartAll() {
 	m.StopAll()
 }
 
+// @description    Resolves the repository's shared Git config file path for normal and linked worktree layouts.
+//
+// @param           repoPath  "repository or linked worktree root path"
+//
+// @return          string    "path to the repository config file"
+func resolveGitConfigPath(repoPath string) string {
+	dotGit := filepath.Join(repoPath, ".git")
+	info, err := os.Stat(dotGit)
+	if err == nil && !info.IsDir() {
+		raw, readErr := os.ReadFile(dotGit)
+		if readErr == nil {
+			line := strings.TrimSpace(string(raw))
+			if len(line) >= len("gitdir:") && strings.EqualFold(line[:len("gitdir:")], "gitdir:") {
+				gitDir := strings.TrimSpace(line[len("gitdir:"):])
+				if gitDir != "" {
+					if !filepath.IsAbs(gitDir) {
+						gitDir = filepath.Join(repoPath, gitDir)
+					}
+					gitDir = filepath.Clean(gitDir)
+					if commonRaw, commonErr := os.ReadFile(filepath.Join(gitDir, "commondir")); commonErr == nil {
+						commonRel := strings.TrimSpace(string(commonRaw))
+						if commonRel != "" {
+							commonDir := commonRel
+							if !filepath.IsAbs(commonDir) {
+								commonDir = filepath.Join(gitDir, commonRel)
+							}
+							return filepath.Join(filepath.Clean(commonDir), "config")
+						}
+					}
+					return filepath.Join(gitDir, "config")
+				}
+			}
+		}
+	}
+	return filepath.Join(dotGit, "config")
+}
+
 // @description    Restarts the watcher when its repository [auto-sync] settings change.
 //
 // watchForLocalChange establishes the initial [auto-sync] baseline immediately at startup when
-// <repo>/.git/config is readable, then polls its modification time every LocalChangePollInterval.
-// When [auto-sync] changes, it cancels the watcher context so Reconcile restarts it with updated
-// settings.
+// the repository config file is readable, then polls its modification time every
+// LocalChangePollInterval. When [auto-sync] changes, it cancels the watcher context so Reconcile
+// restarts it with updated settings.
 //
 // @param           ctx       "context shared with the watcher; canceling it stops the watcher"
 //
@@ -308,7 +346,7 @@ func watchForLocalChange(ctx context.Context, cancel context.CancelFunc, logger 
 	ticker := time.NewTicker(LocalChangePollInterval)
 	defer ticker.Stop()
 
-	gitConfigPath := filepath.Join(repoPath, ".git", "config")
+	gitConfigPath := resolveGitConfigPath(repoPath)
 	var lastMod time.Time
 	var lastFingerprint string
 	initialized := false
@@ -337,13 +375,13 @@ func watchForLocalChange(ctx context.Context, cancel context.CancelFunc, logger 
 			if initialized && mod.Equal(lastMod) {
 				continue
 			}
-			lastMod = mod
 
 			local, err := config.ReadLocalSettings(repoPath)
 			if err != nil {
 				logger.Error("read local settings failed", "error", err)
 				continue
 			}
+			lastMod = mod
 			fp := config.SyncSettingsFingerprint(local)
 			if !initialized {
 				lastFingerprint = fp

@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -241,5 +243,105 @@ func Test_SetOnStateChangeNotified(t *testing.T) {
 
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("onStateChange calls = %d, want 2", got)
+	}
+}
+
+// @description    Verifies resolveGitConfigPath resolves linked worktree and submodule .git pointer files.
+//
+// @param           t  "test handle used for filesystem assertions"
+func Test_ResolveGitConfigPath_LinkedWorktree(t *testing.T) {
+	root := t.TempDir()
+
+	mainRepo := filepath.Join(root, "main")
+	wtGitDir := filepath.Join(mainRepo, ".git", "worktrees", "wt1")
+	wtRepo := filepath.Join(root, "wt1")
+	for _, d := range []string{wtGitDir, wtRepo} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mainConfig := filepath.Join(mainRepo, ".git", "config")
+	if err := os.WriteFile(mainConfig, []byte("[core]\n\tbare = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtGitDir, "commondir"), []byte("../..\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRepo, ".git"), []byte("gitdir: "+wtGitDir+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := resolveGitConfigPath(wtRepo); got != mainConfig {
+		t.Fatalf("resolveGitConfigPath(linked worktree) = %q, want %q", got, mainConfig)
+	}
+
+	// Submodule-style .git file without commondir resolves to <gitDir>/config.
+	subGitDir := filepath.Join(root, "modules", "sub")
+	subWorktree := filepath.Join(root, "sub")
+	for _, d := range []string{subGitDir, subWorktree} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(subWorktree, ".git"), []byte("gitdir: ../modules/sub\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantSubCfg := filepath.Join(subGitDir, "config")
+	if got := resolveGitConfigPath(subWorktree); got != wantSubCfg {
+		t.Fatalf("resolveGitConfigPath(submodule) = %q, want %q", got, wantSubCfg)
+	}
+}
+
+// @description    Verifies watchForLocalChange retries after a failed config read even if mtime does not advance.
+//
+// @param           t  "test handle used to drive corrupt-then-restored config reads"
+func Test_WatchForLocalChange_RetriesAfterReadError(t *testing.T) {
+	LocalChangePollInterval = 30 * time.Millisecond
+	t.Cleanup(func() { LocalChangePollInterval = time.Minute })
+
+	repoPath := t.TempDir()
+	if _, err := git.PlainInit(repoPath, false); err != nil {
+		t.Fatalf("PlainInit: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	canceled := make(chan struct{}, 1)
+	go watchForLocalChange(ctx, func() { cancel(); canceled <- struct{}{} }, logging.WithRepo(repoPath), repoPath)
+
+	// Let initial baseline establish.
+	time.Sleep(15 * time.Millisecond)
+
+	cfgPath := resolveGitConfigPath(repoPath)
+	origBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("read initial config: %v", err)
+	}
+
+	// Write malformed INI so config.ReadLocalSettings fails, and capture its mtime.
+	tBad := time.Now().Add(2 * time.Second).Truncate(time.Second)
+	if err := os.WriteFile(cfgPath, []byte("[broken\n"), 0o600); err != nil {
+		t.Fatalf("write invalid config: %v", err)
+	}
+	if err := os.Chtimes(cfgPath, tBad, tBad); err != nil {
+		t.Fatalf("chtimes invalid config: %v", err)
+	}
+
+	// Allow at least one failing poll cycle.
+	time.Sleep(90 * time.Millisecond)
+
+	// Restore valid config with [auto-sync] change while keeping the exact same mtime tBad.
+	updatedCfg := string(origBytes) + "\n[auto-sync]\n\tsyncInterval = 15\n"
+	if err := os.WriteFile(cfgPath, []byte(updatedCfg), 0o600); err != nil {
+		t.Fatalf("write updated config: %v", err)
+	}
+	if err := os.Chtimes(cfgPath, tBad, tBad); err != nil {
+		t.Fatalf("chtimes updated config: %v", err)
+	}
+
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("watcher did not retry and detect [auto-sync] change after transient read error")
 	}
 }
