@@ -4,10 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -595,20 +595,16 @@ func daemonAdd(ctx *cli.Context) error {
 
 // @description    Removes a repository from the daemon.
 //
-// daemonRm validates and removes a tracked repository from the daemon configuration, then stops
-// and uninstalls the service when no repositories remain.
+// daemonRm removes a tracked repository from the daemon configuration, then stops and uninstalls
+// the service when no repositories remain. If the directory is still a valid Git repository, it
+// resolves the repository root; otherwise, if the absolute path matches a tracked entry in
+// config.json, it removes the stale entry so users can untrack deleted or moved directories.
 //
 // @param           ctx    "CLI context containing the repository path"
 //
 // @return          error  "nil on success, or an error validating, persisting, or disabling the service"
 func daemonRm(ctx *cli.Context) error {
-	repoPath := ctx.Args().First()
-	repoPath, err := filepath.Abs(repoPath)
-	if err != nil {
-		return err
-	}
-
-	repoPath, err = isValidGitRepo(repoPath)
+	absPath, err := filepath.Abs(ctx.Args().First())
 	if err != nil {
 		return err
 	}
@@ -616,6 +612,13 @@ func daemonRm(ctx *cli.Context) error {
 	settings, err := cfg.ReadGlobalSettings()
 	if err != nil {
 		return err
+	}
+
+	repoPath := absPath
+	if validPath, validErr := isValidGitRepo(absPath); validErr == nil {
+		repoPath = validPath
+	} else if !slices.Contains(settings.Repos, absPath) {
+		return validErr
 	}
 
 	pos := -1
@@ -655,18 +658,18 @@ func daemonRm(ctx *cli.Context) error {
 // @description    Updates the daemon environment.
 //
 // daemonEnv validates key=value arguments, merges them into the daemon environment configuration,
-// persists the result, and prints all stored entries. Invalid argument syntax terminates the
-// process through the logger.
+// sorts the entries for deterministic output and change detection, persists the result, and prints
+// all stored entries.
 //
 // @param           ctx    "CLI context containing environment assignments"
 //
-// @return          error  "nil on success, or an error reading or writing the configuration"
+// @return          error  "nil on success, or a syntax, read, or write error"
 func daemonEnv(ctx *cli.Context) error {
 	vars := ctx.Args().Slice()
 
 	for _, v := range vars {
 		if !strings.Contains(v, "=") {
-			log.Fatalln("Env variables must be in the format 'key=value'")
+			return errors.New("env variables must be in the format 'key=value'")
 		}
 	}
 
@@ -689,6 +692,8 @@ func daemonEnv(ctx *cli.Context) error {
 	for k, v := range envMap {
 		settings.Envs = append(settings.Envs, k+"="+v)
 	}
+	sort.Strings(settings.Envs)
+
 	err = cfg.WriteGlobalSettings(settings)
 	if err != nil {
 		return err

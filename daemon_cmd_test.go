@@ -2,11 +2,15 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	cfg "github.com/northhalf/git-auto-sync/internal/config"
 	"github.com/northhalf/git-auto-sync/internal/daemonstate"
+	"github.com/urfave/cli/v2"
 )
 
 // @description    Verifies the repository status label formatting.
@@ -323,5 +327,59 @@ func Test_ReasonForStage(t *testing.T) {
 				t.Fatalf("got %v, want %v", reasonForStage(tt.stage), tt.want)
 			}
 		})
+	}
+}
+
+// @description    Verifies daemonRm can untrack a deleted directory listed in config.json.
+//
+// Test_DaemonRmDeletedRepo writes a config.json containing a repository path whose directory no
+// longer exists (plus a second dummy entry so Disable is not invoked on the platform service) and
+// confirms daemonRm removes the deleted entry cleanly.
+//
+// @param           t  "test handle used for isolated config and CLI invocation"
+func Test_DaemonRmDeletedRepo(t *testing.T) {
+	configEnv(t)
+
+	missingRepo := filepath.Join(t.TempDir(), "deleted-repo")
+	otherRepo := filepath.Join(t.TempDir(), "kept-repo")
+	if err := os.MkdirAll(otherRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.WriteGlobalSettings(&cfg.Settings{Repos: []string{missingRepo, otherRepo}}); err != nil {
+		t.Fatal(err)
+	}
+
+	app := &cli.App{
+		Commands: []*cli.Command{
+			{Name: "rm", Action: daemonRm},
+		},
+	}
+	if err := app.Run([]string{"git-auto-sync", "rm", missingRepo}); err != nil {
+		t.Fatalf("daemonRm on deleted repo failed: %v", err)
+	}
+
+	got, err := cfg.ReadGlobalSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Repos) != 1 || got.Repos[0] != otherRepo {
+		t.Fatalf("Repos = %v, want [%s]", got.Repos, otherRepo)
+	}
+}
+
+// @description    Verifies daemonEnv returns an error on malformed entries instead of terminating.
+//
+// @param           t  "test handle used for isolated config and CLI invocation"
+func Test_DaemonEnvInvalidSyntaxReturnsError(t *testing.T) {
+	configEnv(t)
+
+	app := &cli.App{
+		Commands: []*cli.Command{
+			{Name: "env", Action: daemonEnv},
+		},
+	}
+	err := app.Run([]string{"git-auto-sync", "env", "INVALID_NO_EQUALS"})
+	if err == nil {
+		t.Fatal("expected error for malformed env entry, got nil")
 	}
 }

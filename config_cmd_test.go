@@ -13,15 +13,17 @@ import (
 
 // @description    Isolates the global config directory for the test.
 //
-// configEnv points XDG_CONFIG_HOME and HOME at a fresh temp dir. Call once per test; runConfigIn
-// then shares that directory across multiple command invocations so set-then-read sequences see
-// earlier writes.
+// configEnv points XDG_CONFIG_HOME, HOME, and APPDATA at a fresh temp dir. Call once per test;
+// runConfigIn then shares that directory across multiple command invocations so set-then-read
+// sequences see earlier writes.
 //
 // @param           t   "test handle used to isolate the configuration directory"
 func configEnv(t *testing.T) {
 	t.Helper()
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	newConfigDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", newConfigDir)
+	t.Setenv("HOME", newConfigDir)
+	t.Setenv("APPDATA", newConfigDir)
 }
 
 // @description    Invokes the config command with args against the current environment.
@@ -323,5 +325,69 @@ func Test_ConfigLocalOutsideRepo(t *testing.T) {
 	_, err := runConfigIn(t, "--local", "syncInterval", "10")
 	if err == nil {
 		t.Fatalf("assertion failed: err != nil")
+	}
+}
+
+// @description    Verifies --global and --local read scopes stay independent inside a repository.
+//
+// Test_ConfigGlobalAndLocalReadScopes verifies that inside a repository with a local override,
+// `--global <key>` and `--global --list` return only global values, while `--local --list` returns
+// only explicitly set local keys.
+//
+// @param           t  "test handle used to isolate config and create a repository"
+func Test_ConfigGlobalAndLocalReadScopes(t *testing.T) {
+	configEnv(t)
+	repoPath := initRepo(t)
+
+	if _, err := runConfigIn(t, "--global", "syncInterval", "45"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := cfg.SetLocalSetting(repoPath, "syncInterval", "15"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Default read returns merged effective value (15).
+	out, err := runConfigIn(t, "syncInterval")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.TrimSpace(out) != "15" {
+		t.Fatalf("effective syncInterval = %q, want 15", strings.TrimSpace(out))
+	}
+
+	// --global read ignores local override and returns global value (45).
+	out, err = runConfigIn(t, "--global", "syncInterval")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.TrimSpace(out) != "45" {
+		t.Fatalf("--global syncInterval = %q, want 45", strings.TrimSpace(out))
+	}
+
+	// --global read of unset key prints nothing.
+	out, err = runConfigIn(t, "--global", "debounce")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("--global unset debounce = %q, want empty", strings.TrimSpace(out))
+	}
+
+	// --global --list prints only set global keys.
+	out, err = runConfigIn(t, "--global", "--list")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.TrimSpace(out) != "syncInterval=45" {
+		t.Fatalf("--global --list = %q, want syncInterval=45", strings.TrimSpace(out))
+	}
+
+	// --local --list prints only set local keys.
+	out, err = runConfigIn(t, "--local", "--list")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.TrimSpace(out) != "syncInterval=15" {
+		t.Fatalf("--local --list = %q, want syncInterval=15", strings.TrimSpace(out))
 	}
 }

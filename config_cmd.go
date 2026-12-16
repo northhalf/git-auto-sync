@@ -97,8 +97,9 @@ func configSet(ctx *cli.Context, key, value string) error {
 
 // @description    Reads a setting at the resolved scope.
 //
-// configGet prints the effective value (default and --get, merged local over global over default)
-// or only the local raw value (--local). Local reads print nothing when the key is unset.
+// configGet prints the effective value (default and --get, merged local over global over default),
+// only the global raw value (--global), or only the local raw value (--local). Scoped reads print
+// nothing when the key is unset at that scope.
 //
 // @param           ctx     "CLI context carrying the scope flags"
 //
@@ -126,6 +127,17 @@ func configGet(ctx *cli.Context, key string) error {
 		return nil
 	}
 
+	if ctx.Bool("global") {
+		global, err := cfg.ReadGlobalSettings()
+		if err != nil {
+			return err
+		}
+		if v, ok := field.Raw(global); ok {
+			_, _ = fmt.Fprintln(ctx.App.Writer, v)
+		}
+		return nil
+	}
+
 	sync, debounce, gitExec, err := effectiveSettings()
 	if err != nil {
 		return err
@@ -141,14 +153,39 @@ func configGet(ctx *cli.Context, key string) error {
 	return nil
 }
 
-// @description    Lists all three effective settings.
+// @description    Lists settings at the resolved scope.
 //
-// configList prints syncInterval, debounce, and gitexec effective values.
+// configList prints set keys when --global or --local is passed, or all three effective settings
+// when neither scope flag is given.
 //
 // @param           ctx     "CLI context carrying the scope flags"
 //
 // @return          error   "nil on success, or a storage error"
 func configList(ctx *cli.Context) error {
+	keys := []string{"syncInterval", "debounce", "gitexec"}
+
+	if scopeLocal(ctx) {
+		repoPath, err := currentRepoPath()
+		if err != nil {
+			return err
+		}
+		local, err := cfg.ReadLocalSettings(repoPath)
+		if err != nil {
+			return err
+		}
+		printRawSettings(ctx, local, keys)
+		return nil
+	}
+
+	if ctx.Bool("global") {
+		global, err := cfg.ReadGlobalSettings()
+		if err != nil {
+			return err
+		}
+		printRawSettings(ctx, global, keys)
+		return nil
+	}
+
 	sync, debounce, gitExec, err := effectiveSettings()
 	if err != nil {
 		return err
@@ -157,6 +194,23 @@ func configList(ctx *cli.Context) error {
 	_, _ = fmt.Fprintln(ctx.App.Writer, "debounce="+strconv.Itoa(int(debounce/time.Minute)))
 	_, _ = fmt.Fprintln(ctx.App.Writer, "gitexec="+gitExec)
 	return nil
+}
+
+// @description    Prints explicitly set keys from a single settings scope.
+//
+// @param           ctx   "CLI context owning the output writer"
+//
+// @param           s     "global or local settings to print"
+//
+// @param           keys  "ordered setting keys to inspect"
+func printRawSettings(ctx *cli.Context, s *cfg.Settings, keys []string) {
+	for _, key := range keys {
+		if field, ok := cfg.SettingKeys[key]; ok {
+			if v, set := field.Raw(s); set {
+				_, _ = fmt.Fprintln(ctx.App.Writer, key+"="+v)
+			}
+		}
+	}
 }
 
 // @description    Resolves the effective synchronization settings.
