@@ -5,9 +5,5 @@ dist/
 # temporary files
 .tmp/
 
-# claude code
-/docs/superpowers/
-.claude/settings.local.json
-
 # codegraph index
 .codegraph/

@@ -16,11 +16,13 @@ description: Use when the user requests to write a git commit message for the gi
   - `cli` - the `git-auto-sync` CLI: root commands and repo validation (root `*.go`).
   - `syncer` - the sync pipeline: commit, fetch, rebase, push, and ignore (`internal/syncer`).
   - `watcher` - filesystem monitoring (`internal/watcher`).
-  - `daemon` - the background service process and its install/start/stop lifecycle (`daemon/`, `internal/daemonservice`).
+  - `daemon` - the background service process, its install/start/stop lifecycle, and persisted daemon state (`daemon/`, `internal/daemonservice`, `internal/daemonstate`).
   - `config` - daemon and per-repository `[auto-sync]` settings (`internal/config`).
   - `logging` - CLI and daemon logging (`internal/logging`).
-  - `build` - build, release, CI, dependencies, and packaging (`Makefile`, `.version`, `go.mod`, `.github/`, `assets/`, `completions/`).
-  - `docs` - documentation (`README.md`, `README_zh.md`).
+  - `notification` - platform pause/conflict alerts (`internal/notification`).
+  - `termux` - Android/Termux platform workarounds (`internal/termux`).
+  - `build` - build, release, CI, dependencies, and packaging (`Makefile`, `.version`, `go.mod`, `.goreleaser.yaml`, `.github/`, `assets/`, `completions/`).
+  - `docs` - documentation (`AGENTS.md`, `README.md`, `README_zh.md`).
 - **summary**: One sentence describing what was done, starting with a verb, in English.
 
 When a change spans multiple modules, pick the scope of the most significant changed file.
@@ -78,7 +80,7 @@ Starts with **Documentation:**, listing updated doc files.
 ```
 Documentation:
 - Updated README.md: added .gitkeep to the ignored-files exceptions
-- Updated README_zh.md: mirrored the same change in the 忽略文件 section
+- Updated README_zh.md: mirrored the change in the 忽略文件 section
 ```
 
 ## Full Example
@@ -122,7 +124,7 @@ Before writing the commit message, you must follow this sequence:
 
 Read the project documentation to understand the current structure and conventions:
 
-- `CLAUDE.md` - project architecture, build/test/lint commands, code style
+- `AGENTS.md` - project architecture, build/test/lint commands, code style
 - `README.md` / `README_zh.md` - features, usage, and deployment notes
 
 ### 2. Review recent commits as reference
@@ -140,7 +142,7 @@ git diff --name-only          # working tree changes
 git diff --cached --name-only # staged changes
 ```
 
-Classify changed files by module to choose the scope: `cli` (root `*.go`), `syncer`/`watcher`/`config`/`logging` (`internal/...`), `daemon` (`daemon/`, `internal/daemonservice`), `build` (`Makefile`, `.version`, `go.mod`, `.github/`, `assets/`, `completions/`), `docs` (`README.md`, `README_zh.md`).
+Classify changed files by module to choose the scope: `cli` (root `*.go`), `syncer`/`watcher`/`config`/`logging`/`notification`/`termux` (`internal/...`), `daemon` (`daemon/`, `internal/daemonservice`, `internal/daemonstate`), `build` (`Makefile`, `.version`, `go.mod`, `.goreleaser.yaml`, `.github/`, `assets/`, `completions/`), `docs` (`AGENTS.md`, `README.md`, `README_zh.md`).
 
 ### 4. Analyze the role of the changes in the project
 
@@ -158,7 +160,7 @@ After generating the commit message, you **must** write it to the `.tmp/commit_m
 
 Process:
 1. `mkdir -p .tmp` (ensure directory exists)
-2. Use Write tool to write the full commit message into `.tmp/commit_message.md` (overwrite each time)
+2. Write the full commit message into `.tmp/commit_message.md` (overwrite each time)
 
 **Prohibited**: Do not output the commit message in the terminal, do not invoke `git commit` directly. Only write the file.
 
