@@ -86,3 +86,16 @@ func (h *awakeHub) broadcast() {
 		}
 	}
 }
+
+// manualWakeHub lets host runtimes without a system sleep daemon (such as Android) broadcast wake
+// or connectivity-restore events into all running repository watchers.
+var manualWakeHub = newAwakeHub(nil)
+
+// @description    Broadcasts a manual wake event to all subscribed watchers.
+//
+// NotifyWake signals every active watcher subscribed to manualWakeHub to run an immediate sync
+// pass, allowing mobile platforms to trigger synchronization when network connectivity returns or
+// the device wakes.
+func NotifyWake() {
+	manualWakeHub.broadcast()
+}

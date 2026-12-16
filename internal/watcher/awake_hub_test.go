@@ -85,3 +85,27 @@ func Test_AwakeHubFansOutAndUnsubscribes(t *testing.T) {
 	default:
 	}
 }
+
+// @description    Verifies NotifyWake broadcasts to subscribers registered on manualWakeHub.
+//
+// @param           t  "test handle used for concurrency assertions"
+func Test_NotifyWakeBroadcastsToSubscribers(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	ch := make(chan bool, 2)
+	if err := manualWakeHub.subscribe(ctx, ch); err != nil {
+		t.Fatalf("subscribe failed: %v", err)
+	}
+
+	NotifyWake()
+
+	select {
+	case got := <-ch:
+		if !got {
+			t.Fatal("NotifyWake delivered false, want true")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for NotifyWake event")
+	}
+}

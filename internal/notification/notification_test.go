@@ -152,3 +152,41 @@ func TestPackageFunctionsDelegateToPlatformNotifier(t *testing.T) {
 		t.Fatal("WarnIfUnavailable did not delegate to the platform notifier")
 	}
 }
+
+// @description    Verifies SetHandler overrides Alert and nil restores the default notifier.
+//
+// @param           t  "test handle used for assertions"
+func TestSetHandlerOverridesAndRestoresDefault(t *testing.T) {
+	previous := defaultNotifier
+	fake := &fakeNotifier{}
+	defaultNotifier = fake
+	t.Cleanup(func() {
+		SetHandler(nil)
+		defaultNotifier = previous
+	})
+
+	var gotTitle, gotContent string
+	SetHandler(func(title, content string) error {
+		gotTitle = title
+		gotContent = content
+		return nil
+	})
+
+	if err := Alert("custom title", "custom body"); err != nil {
+		t.Fatalf("Alert with custom handler returned error %v", err)
+	}
+	if gotTitle != "custom title" || gotContent != "custom body" {
+		t.Fatalf("custom handler received (%q, %q), want (custom title, custom body)", gotTitle, gotContent)
+	}
+	if fake.title != "" {
+		t.Fatalf("default notifier unexpectedly invoked with %q", fake.title)
+	}
+
+	SetHandler(nil)
+	if err := Alert("default title", "default body"); err != nil {
+		t.Fatalf("Alert after reset returned error %v", err)
+	}
+	if fake.title != "default title" || fake.content != "default body" {
+		t.Fatalf("default notifier received (%q, %q), want (default title, default body)", fake.title, fake.content)
+	}
+}

@@ -128,3 +128,25 @@ func Test_NewRepoConfigGitExecMissing(t *testing.T) {
 		t.Fatalf("assertion failed: err != nil")
 	}
 }
+
+// @description    Verifies builtin gitexec does not require an executable file on disk.
+//
+// @param           t  "test handle used to create the repository and assert its configuration"
+func Test_NewRepoConfigBuiltinGitExec(t *testing.T) {
+	withGlobal(t, &Settings{})
+	repoPath := t.TempDir()
+	if _, err := git.PlainInit(repoPath, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := SetLocalSetting(repoPath, "gitexec", BuiltinGitExec); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	cfg, err := NewRepoConfig(repoPath)
+	if err != nil {
+		t.Fatalf("NewRepoConfig with builtin gitexec failed: %v", err)
+	}
+	if cfg.GitExec != BuiltinGitExec {
+		t.Fatalf("got %q, want %q", cfg.GitExec, BuiltinGitExec)
+	}
+}
