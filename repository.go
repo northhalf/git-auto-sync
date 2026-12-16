@@ -2,8 +2,6 @@ package main
 
 import "github.com/northhalf/git-auto-sync/internal/config"
 
-var errRepoPathInvalid = config.ErrRepoPathInvalid
-
 // @description    Validates a Git worktree path.
 //
 // isValidGitRepo delegates repository validation and upward root resolution to

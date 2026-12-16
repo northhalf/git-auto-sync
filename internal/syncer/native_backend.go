@@ -246,7 +246,7 @@ func (b *NativeBackend) Commit(logger *slog.Logger, repoConfig config.RepoConfig
 
 		absPath := filepath.Join(repoPath, filepath.FromSlash(name))
 		var blobData []byte
-		mode := filemode.Regular
+		var mode filemode.FileMode
 		if info.Mode()&os.ModeSymlink != 0 {
 			target, err := os.Readlink(absPath)
 			if err != nil {
@@ -928,10 +928,7 @@ func shouldCheckFileMode(repo *git.Repository) bool {
 		return true
 	}
 	val := strings.TrimSpace(cfg.Raw.Section("core").Option("filemode"))
-	if strings.EqualFold(val, "false") {
-		return false
-	}
-	return true
+	return !strings.EqualFold(val, "false")
 }
 
 // @description    Determines the index/tree file mode for a regular worktree file.
