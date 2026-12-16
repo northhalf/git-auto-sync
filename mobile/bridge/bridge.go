@@ -261,10 +261,11 @@ func NotifyWake() {
 	watcher.NotifyWake()
 }
 
-// @description    Runs a single synchronization pass sequentially across all configured repositories.
+// @description    Runs a single synchronization pass across all configured repositories.
 //
-// SyncAllOnce is designed for periodic WorkManager background runs when the continuous foreground
-// service is disabled, creating zero overhead between runs.
+// SyncAllOnce triggers active engine watchers when the continuous engine is running to prevent
+// concurrent .git/index and ref writes, and falls back to sequential one-shot AutoSync runs when
+// the engine is stopped.
 //
 // @return          error  "nil when every configured repository succeeded, or joined synchronization errors"
 func SyncAllOnce() error {
@@ -274,6 +275,21 @@ func SyncAllOnce() error {
 	settings, err := config.ReadGlobalSettings()
 	if err != nil {
 		return err
+	}
+
+	mu.RLock()
+	rt := eng
+	mu.RUnlock()
+	if rt != nil {
+		rt.mgr.Reconcile(settings.Repos, settings.Envs)
+		var errs []error
+		for _, repoPath := range settings.Repos {
+			if err := rt.mgr.TriggerSync(repoPath); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(repoPath), err))
+			}
+		}
+		notifyStateChanged()
+		return errors.Join(errs...)
 	}
 
 	var errs []error

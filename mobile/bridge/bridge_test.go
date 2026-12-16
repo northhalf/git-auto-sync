@@ -183,9 +183,12 @@ func Test_BridgeLifecycleAndEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Verify manual TriggerSync & SyncAllOnce & RemoveRepo & StopEngine.
+	// Verify manual TriggerSync & SyncAllOnce (running and stopped) & RemoveRepo & StopEngine.
 	if err := TriggerSync(localRepo); err != nil {
 		t.Fatalf("TriggerSync failed: %v", err)
+	}
+	if err := SyncAllOnce(); err != nil {
+		t.Fatalf("SyncAllOnce while engine running failed: %v", err)
 	}
 	if err := StopEngine(); err != nil {
 		t.Fatalf("StopEngine failed: %v", err)
