@@ -28,7 +28,7 @@ func Test_EnvsEqual(t *testing.T) {
 //
 // @param           t  "test handle used to assert resilient startup and subsequent reload recovery"
 func Test_ConfigReloader_StartupErrorRecoversWithoutPanic(t *testing.T) {
-	var readErr error = errors.New("corrupt config.json")
+	readErr := errors.New("corrupt config.json")
 	cfg := &config.Settings{Repos: []string{"/repo/one"}}
 	mod := time.Time{}
 
