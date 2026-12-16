@@ -108,17 +108,21 @@ object BridgeController {
         }
     }
 
-    suspend fun refreshDashboard() = withContext(Dispatchers.IO) {
-        runCatching {
-            val raw = Bridge.getDashboardJSON()
-            _dashboard.value = json.decodeFromString<DashboardState>(raw)
+    suspend fun refreshDashboard() {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = Bridge.getDashboardJSON()
+                _dashboard.value = json.decodeFromString<DashboardState>(raw)
+            }
         }
     }
 
-    suspend fun refreshLogs(maxLines: Int = 300) = withContext(Dispatchers.IO) {
-        runCatching {
-            val raw = Bridge.readLogsJSON(maxLines)
-            _logs.value = json.decodeFromString<List<String>>(raw)
+    suspend fun refreshLogs(maxLines: Int = 300) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = Bridge.readLogsJSON(maxLines)
+                _logs.value = json.decodeFromString<List<String>>(raw)
+            }
         }
     }
 
