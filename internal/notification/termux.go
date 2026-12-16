@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"path/filepath"
+	"path"
 	"sync"
 	"time"
 )
@@ -58,9 +58,9 @@ func newTermuxNotifier(finder executableFinder, runner notificationRunner, stder
 // @return          error     "lookup error when the command cannot be found"
 func findTermuxNotification(getenv func(string) string, lookPath func(string) (string, error)) (string, error) {
 	if prefix := getenv("PREFIX"); prefix != "" {
-		candidate := filepath.Join(prefix, "bin", "termux-notification")
-		if path, err := lookPath(candidate); err == nil {
-			return path, nil
+		candidate := path.Join(prefix, "bin", "termux-notification")
+		if resolved, err := lookPath(candidate); err == nil {
+			return resolved, nil
 		}
 	}
 	return lookPath("termux-notification")

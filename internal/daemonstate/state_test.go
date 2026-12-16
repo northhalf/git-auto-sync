@@ -6,13 +6,14 @@ import (
 	"time"
 )
 
-// setupState points XDG_CONFIG_HOME and HOME at a temporary directory so stateFile, ReadState, and
-// writeState target an isolated state.json.
+// setupState points XDG_CONFIG_HOME, HOME, and APPDATA at a temporary directory so stateFile,
+// ReadState, and writeState target an isolated state.json.
 func setupState(t *testing.T) {
 	t.Helper()
 	newConfigDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", newConfigDir)
 	t.Setenv("HOME", newConfigDir)
+	t.Setenv("APPDATA", newConfigDir)
 }
 
 // @description    Verifies reading without a state file.
