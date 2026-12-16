@@ -1,0 +1,4 @@
+-keep class go.** { *; }
+-keep class bridge.** { *; }
+-dontwarn go.**
+-dontwarn bridge.**

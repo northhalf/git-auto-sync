@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Git Auto Sync</string>
+    <string name="channel_service_name">Background Sync Service</string>
+    <string name="channel_service_desc">Persistent notification while repository watcher service is running</string>
+    <string name="channel_alerts_name">Sync Alerts &amp; Conflicts</string>
+    <string name="channel_alerts_desc">Alerts when synchronization pauses or hits a rebase conflict</string>
+    <string name="notif_service_title">Git Auto Sync Active</string>
+    <string name="notif_service_body">Monitoring repositories in background</string>
+    <string name="notif_action_sync">Sync Now</string>
+    <string name="notif_action_stop">Stop</string>
+
+    <string name="nav_repos">Repos</string>
+    <string name="nav_credentials">Credentials</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_logs">Logs</string>
+
+    <string name="service_running">Background Service Running</string>
+    <string name="service_stopped">Background Service Stopped (Zero Overhead)</string>
+    <string name="btn_start">Start</string>
+    <string name="btn_stop">Stop</string>
+    <string name="btn_sync_all">Sync All</string>
+    <string name="btn_refresh">Refresh</string>
+
+    <string name="storage_perm_title">All Files Access Required</string>
+    <string name="storage_perm_desc">Grant All Files Access so Git Auto Sync can read and commit repositories in Obsidian or shared folders.</string>
+    <string name="btn_grant_permission">Grant Permission</string>
+
+    <string name="no_repos_title">No Repositories Configured</string>
+    <string name="no_repos_desc">Add an existing Git folder from storage or clone a remote HTTPS/SSH repository.</string>
+    <string name="action_add_existing">Add Existing Repo</string>
+    <string name="action_clone_remote">Clone Remote Repo</string>
+
+    <string name="status_running">Running</string>
+    <string name="status_paused">Paused</string>
+    <string name="status_stopped">Stopped</string>
+    <string name="never_synced">Never synced</string>
+    <string name="btn_sync_now">Sync</string>
+    <string name="btn_resume">Resume</string>
+    <string name="btn_config">Config</string>
+    <string name="btn_remove">Remove</string>
+    <string name="btn_cancel">Cancel</string>
+    <string name="btn_save">Save</string>
+    <string name="btn_browse">Pick Folder</string>
+    <string name="btn_clone">Clone</string>
+    <string name="btn_add">Add</string>
+    <string name="btn_copy">Copy</string>
+    <string name="btn_delete">Delete</string>
+    <string name="btn_generate_ssh">Generate Ed25519 Key</string>
+
+    <string name="dialog_add_repo_title">Add Existing Repository</string>
+    <string name="label_repo_path">Repository Path (e.g. /storage/emulated/0/Obsidian)</string>
+    <string name="dialog_clone_title">Clone Remote Repository</string>
+    <string name="label_remote_url">Remote URL (HTTPS or SSH)</string>
+    <string name="label_branch_optional">Branch (optional)</string>
+    <string name="label_target_dir">Target Directory</string>
+    <string name="dialog_local_config_title">Repository Timing Overrides</string>
+    <string name="label_sync_interval_min">Sync Interval (minutes, 0 = inherit)</string>
+    <string name="label_debounce_min">Debounce (minutes, 0 = inherit)</string>
+
+    <string name="section_git_author">Git Author Identity</string>
+    <string name="label_author_name">Name (user.name)</string>
+    <string name="label_author_email">Email (user.email)</string>
+    <string name="section_credentials">Remote Credentials (Keystore Encrypted)</string>
+    <string name="no_credentials">No saved remote credentials yet.</string>
+    <string name="dialog_add_cred_title">Add Remote Credential</string>
+    <string name="label_host_pattern">Host or URL Prefix (e.g. github.com or *)</string>
+    <string name="type_https">HTTPS Token / Password</string>
+    <string name="type_ssh">SSH Private Key</string>
+    <string name="label_username">Username</string>
+    <string name="label_token_password">Personal Access Token / Password</string>
+    <string name="label_private_key_pem">Private Key (OpenSSH / PEM)</string>
+    <string name="label_passphrase">Key Passphrase (optional)</string>
+    <string name="label_public_key">Public Key (add to GitHub / Gitea)</string>
+
+    <string name="section_global_timing">Global Synchronization Timing</string>
+    <string name="section_background_mode">Android Background Behavior</string>
+    <string name="label_auto_start_boot">Auto-start foreground service on device boot</string>
+    <string name="label_workmanager_sync">Periodic WorkManager sync when service is stopped</string>
+    <string name="desc_workmanager_sync">Runs every ~30 minutes without keeping a persistent notification</string>
+    <string name="label_battery_opt">Disable Battery Optimization</string>
+    <string name="desc_battery_opt">Recommended if your OEM kills background services aggressively</string>
+
+    <string name="label_filter_logs">Filter logs...</string>
+    <string name="no_logs">No daemon logs recorded yet.</string>
+</resources>

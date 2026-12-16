@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Git Auto Sync</string>
+    <string name="channel_service_name">后台同步服务</string>
+    <string name="channel_service_desc">仓库自动监听服务运行时的常驻通知</string>
+    <string name="channel_alerts_name">同步告警与冲突提醒</string>
+    <string name="channel_alerts_desc">当仓库因 rebase 冲突或异常暂停时发送通知</string>
+    <string name="notif_service_title">Git Auto Sync 运行中</string>
+    <string name="notif_service_body">正在后台监听并自动同步仓库</string>
+    <string name="notif_action_sync">立即同步</string>
+    <string name="notif_action_stop">停止</string>
+
+    <string name="nav_repos">仓库</string>
+    <string name="nav_credentials">凭据</string>
+    <string name="nav_settings">设置</string>
+    <string name="nav_logs">日志</string>
+
+    <string name="service_running">后台服务运行中</string>
+    <string name="service_stopped">后台服务已停止（零额外开销）</string>
+    <string name="btn_start">启动</string>
+    <string name="btn_stop">停止</string>
+    <string name="btn_sync_all">全部同步</string>
+    <string name="btn_refresh">刷新</string>
+
+    <string name="storage_perm_title">需要所有文件访问权限</string>
+    <string name="storage_perm_desc">请授予“所有文件访问权限”，以便直接读写并自动提交共享存储中的 Obsidian 等仓库。</string>
+    <string name="btn_grant_permission">去授权</string>
+
+    <string name="no_repos_title">尚未配置同步仓库</string>
+    <string name="no_repos_desc">可从本地存储添加已有 Git 目录，或克隆 HTTPS / SSH 远程仓库。</string>
+    <string name="action_add_existing">添加已有仓库</string>
+    <string name="action_clone_remote">克隆远程仓库</string>
+
+    <string name="status_running">运行中</string>
+    <string name="status_paused">已暂停</string>
+    <string name="status_stopped">已停止</string>
+    <string name="never_synced">从未同步</string>
+    <string name="btn_sync_now">同步</string>
+    <string name="btn_resume">恢复</string>
+    <string name="btn_config">配置</string>
+    <string name="btn_remove">移除</string>
+    <string name="btn_cancel">取消</string>
+    <string name="btn_save">保存</string>
+    <string name="btn_browse">选择文件夹</string>
+    <string name="btn_clone">克隆</string>
+    <string name="btn_add">添加</string>
+    <string name="btn_copy">复制</string>
+    <string name="btn_delete">删除</string>
+    <string name="btn_generate_ssh">一键生成 Ed25519 密钥</string>
+
+    <string name="dialog_add_repo_title">添加本地仓库</string>
+    <string name="label_repo_path">仓库路径（如 /storage/emulated/0/Obsidian）</string>
+    <string name="dialog_clone_title">克隆远程仓库</string>
+    <string name="label_remote_url">远程地址（HTTPS 或 SSH）</string>
+    <string name="label_branch_optional">分支（留空使用默认分支）</string>
+    <string name="label_target_dir">保存目录</string>
+    <string name="dialog_local_config_title">仓库独立时间设置</string>
+    <string name="label_sync_interval_min">同步间隔（分钟，0 表示继承全局）</string>
+    <string name="label_debounce_min">防抖延迟（分钟，0 表示继承全局）</string>
+
+    <string name="section_git_author">Git 提交作者身份</string>
+    <string name="label_author_name">姓名 (user.name)</string>
+    <string name="label_author_email">邮箱 (user.email)</string>
+    <string name="section_credentials">远程认证凭据（Android Keystore 加密存储）</string>
+    <string name="no_credentials">尚未保存任何远程凭据。</string>
+    <string name="dialog_add_cred_title">新增远程凭据</string>
+    <string name="label_host_pattern">域名或 URL 前缀（如 github.com 或 *）</string>
+    <string name="type_https">HTTPS 令牌 / 密码</string>
+    <string name="type_ssh">SSH 私钥</string>
+    <string name="label_username">用户名</string>
+    <string name="label_token_password">访问令牌 / 密码</string>
+    <string name="label_private_key_pem">私钥内容（OpenSSH / PEM）</string>
+    <string name="label_passphrase">私钥密码（可选）</string>
+    <string name="label_public_key">公钥（可复制添加到 GitHub / Gitea）</string>
+
+    <string name="section_global_timing">全局同步周期</string>
+    <string name="section_background_mode">Android 后台运行策略</string>
+    <string name="label_auto_start_boot">开机自动启动前台监听服务</string>
+    <string name="label_workmanager_sync">服务停止时启用 WorkManager 定期同步</string>
+    <string name="desc_workmanager_sync">约每 30 分钟唤醒执行一次同步，不常驻前台通知</string>
+    <string name="label_battery_opt">忽略电池优化</string>
+    <string name="desc_battery_opt">如系统频繁杀后台，建议开启忽略电池优化</string>
+
+    <string name="label_filter_logs">筛选日志...</string>
+    <string name="no_logs">暂无后台日志。</string>
+</resources>
