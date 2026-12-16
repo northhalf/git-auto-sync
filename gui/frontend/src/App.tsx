@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, DashboardData, RepoItemDTO } from "./api";
 import { detectInitialLocale, getMessages, Locale } from "./i18n";
 
@@ -39,7 +39,7 @@ export function App() {
   const [globalDebounce, setGlobalDebounce] = useState("");
   const [globalGitExec, setGlobalGitExec] = useState("");
   const [envRows, setEnvRows] = useState<EnvRow[]>([]);
-  const [settingsDirty, setSettingsDirty] = useState(false);
+  const settingsDirtyRef = useRef(false);
 
   // Modals
   const [editingRepo, setEditingRepo] = useState<RepoItemDTO | null>(null);
@@ -94,7 +94,7 @@ export function App() {
         return { key: item.slice(0, idx), value: item.slice(idx + 1) };
       }),
     );
-    setSettingsDirty(false);
+    settingsDirtyRef.current = false;
   }, []);
 
   const loadDashboard = useCallback(
@@ -102,14 +102,14 @@ export function App() {
       try {
         const data = await api.getDashboard();
         setDashboard(data);
-        if (syncDraft || !settingsDirty) {
+        if (syncDraft || !settingsDirtyRef.current) {
           hydrateSettingsDraft(data);
         }
       } catch (err) {
         showToast(String(err), true);
       }
     },
-    [hydrateSettingsDraft, settingsDirty, showToast],
+    [hydrateSettingsDraft, showToast],
   );
 
   const loadLogs = useCallback(async () => {
@@ -169,35 +169,40 @@ export function App() {
     setRepoGitExecDraft(repo.localGitExec ?? "");
   };
 
+  const parseOptionalPositiveInt = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (trimmed === "") return null;
+    if (!/^[1-9]\d*$/.test(trimmed)) {
+      throw new Error(t.invalidPositiveInt);
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+      throw new Error(t.invalidPositiveInt);
+    }
+    return parsed;
+  };
+
   const handleSaveRepoConfig = async () => {
     if (!editingRepo) return;
-    const parseOptInt = (raw: string): number | null => {
-      const trimmed = raw.trim();
-      return trimmed === "" ? null : Number(trimmed);
-    };
     setBusyKey("save-repo");
     try {
       await api.saveRepoSettings({
         repoPath: editingRepo.path,
-        syncInterval: parseOptInt(repoSyncDraft),
-        debounce: parseOptInt(repoDebounceDraft),
+        syncInterval: parseOptionalPositiveInt(repoSyncDraft),
+        debounce: parseOptionalPositiveInt(repoDebounceDraft),
         gitExec: repoGitExecDraft.trim() === "" ? null : repoGitExecDraft.trim(),
       });
       setEditingRepo(null);
       showToast(t.settingsSaved);
       await loadDashboard(false);
     } catch (err) {
-      showToast(String(err), true);
+      showToast(err instanceof Error ? err.message : String(err), true);
     } finally {
       setBusyKey("");
     }
   };
 
   const handleSaveGlobalSettings = async () => {
-    const parseOptInt = (raw: string): number | null => {
-      const trimmed = raw.trim();
-      return trimmed === "" ? null : Number(trimmed);
-    };
     const envs = envRows
       .filter((r) => r.key.trim() !== "" || r.value !== "")
       .map((r) => `${r.key.trim()}=${r.value}`);
@@ -205,16 +210,16 @@ export function App() {
     setBusyKey("save-global");
     try {
       await api.saveGlobalSettings({
-        syncInterval: parseOptInt(globalSync),
-        debounce: parseOptInt(globalDebounce),
+        syncInterval: parseOptionalPositiveInt(globalSync),
+        debounce: parseOptionalPositiveInt(globalDebounce),
         gitExec: globalGitExec.trim() === "" ? null : globalGitExec.trim(),
         envs,
       });
-      setSettingsDirty(false);
+      settingsDirtyRef.current = false;
       showToast(t.settingsSaved);
       await loadDashboard(true);
     } catch (err) {
-      showToast(String(err), true);
+      showToast(err instanceof Error ? err.message : String(err), true);
     } finally {
       setBusyKey("");
     }
@@ -492,7 +497,7 @@ export function App() {
                     placeholder={`${t.defaultPrefix}: ${dashboard?.globalSettings.defaultSyncInterval ?? 60}`}
                     value={globalSync}
                     onChange={(e) => {
-                      setSettingsDirty(true);
+                      settingsDirtyRef.current = true;
                       setGlobalSync(e.target.value);
                     }}
                   />
@@ -508,7 +513,7 @@ export function App() {
                     placeholder={`${t.defaultPrefix}: ${dashboard?.globalSettings.defaultDebounce ?? 10}`}
                     value={globalDebounce}
                     onChange={(e) => {
-                      setSettingsDirty(true);
+                      settingsDirtyRef.current = true;
                       setGlobalDebounce(e.target.value);
                     }}
                   />
@@ -521,7 +526,7 @@ export function App() {
                     placeholder={`${t.defaultPrefix}: ${dashboard?.globalSettings.defaultGitExec ?? "git"}`}
                     value={globalGitExec}
                     onChange={(e) => {
-                      setSettingsDirty(true);
+                      settingsDirtyRef.current = true;
                       setGlobalGitExec(e.target.value);
                     }}
                   />
@@ -540,7 +545,7 @@ export function App() {
                     type="button"
                     className="btn btn-sm"
                     onClick={() => {
-                      setSettingsDirty(true);
+                      settingsDirtyRef.current = true;
                       setEnvRows((prev) => [...prev, { key: "", value: "" }]);
                     }}
                   >
@@ -564,7 +569,7 @@ export function App() {
                     placeholder={t.envKeyPlaceholder}
                     value={row.key}
                     onChange={(e) => {
-                      setSettingsDirty(true);
+                      settingsDirtyRef.current = true;
                       const val = e.target.value;
                       setEnvRows((prev) => prev.map((r, i) => (i === idx ? { ...r, key: val } : r)));
                     }}
@@ -574,7 +579,7 @@ export function App() {
                     placeholder={t.envValPlaceholder}
                     value={row.value}
                     onChange={(e) => {
-                      setSettingsDirty(true);
+                      settingsDirtyRef.current = true;
                       const val = e.target.value;
                       setEnvRows((prev) => prev.map((r, i) => (i === idx ? { ...r, value: val } : r)));
                     }}
@@ -583,7 +588,7 @@ export function App() {
                     type="button"
                     className="btn btn-sm btn-danger"
                     onClick={() => {
-                      setSettingsDirty(true);
+                      settingsDirtyRef.current = true;
                       setEnvRows((prev) => prev.filter((_, i) => i !== idx));
                     }}
                   >
@@ -645,9 +650,13 @@ export function App() {
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(filteredLogs.join("\n"));
-                    showToast(t.logsCopied);
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(filteredLogs.join("\n"));
+                      showToast(t.logsCopied);
+                    } catch {
+                      showToast(t.copyLogsFailed, true);
+                    }
                   }}
                 >
                   {t.copyLogs}

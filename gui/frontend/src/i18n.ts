@@ -75,6 +75,8 @@ const messages = {
     daemonRestarted: "后台服务已重启",
     daemonUninstalled: "后台服务已卸载",
     defaultPrefix: "默认",
+    invalidPositiveInt: "同步周期和防抖延迟必须为正整数",
+    copyLogsFailed: "复制日志失败",
   },
   en: {
     brand: "Git Auto Sync",
@@ -150,6 +152,8 @@ const messages = {
     daemonRestarted: "Daemon restarted",
     daemonUninstalled: "Daemon service uninstalled",
     defaultPrefix: "Default",
+    invalidPositiveInt: "Sync interval and debounce must be positive integers",
+    copyLogsFailed: "Failed to copy logs",
   },
 } as const;
 
