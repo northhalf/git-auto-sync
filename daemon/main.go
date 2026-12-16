@@ -91,6 +91,102 @@ func (d *Daemon) Start(s service.Service) error {
 	return nil
 }
 
+// configReloader manages daemon global configuration loading, change detection, and transient
+// read failure retries without panicking on startup or skipping updates after read errors.
+type configReloader struct {
+	readSettings func() (*config.Settings, error)
+	modTime      func() (time.Time, error)
+	current      *config.Settings
+	lastMod      time.Time
+	loaded       bool
+}
+
+// @description    Creates a configReloader backed by settings and mtime reader functions.
+//
+// @param           readSettings  "function returning decoded global daemon settings"
+//
+// @param           modTime       "function returning the global config modification timestamp"
+//
+// @return          *configReloader  "initialized reloader starting in an unloaded empty state"
+func newConfigReloader(
+	readSettings func() (*config.Settings, error),
+	modTime func() (time.Time, error),
+) *configReloader {
+	return &configReloader{
+		readSettings: readSettings,
+		modTime:      modTime,
+		current:      &config.Settings{},
+	}
+}
+
+// @description    Loads initial daemon settings without panicking on failure.
+//
+// loadInitial attempts to read config.json and record its modification timestamp. If reading fails,
+// it logs the error and returns empty settings so the daemon stays alive and retries on subsequent
+// poll or reload events.
+//
+// @return          *config.Settings  "loaded global settings, or empty settings if loading failed"
+func (r *configReloader) loadInitial() *config.Settings {
+	cfg, err := r.readSettings()
+	if err != nil {
+		slog.Error("read initial daemon config failed; continuing with empty config", "error", err)
+		return r.current
+	}
+	if cfg == nil {
+		cfg = &config.Settings{}
+	}
+	r.current = cfg
+	r.loaded = true
+
+	if mod, modErr := r.modTime(); modErr != nil {
+		slog.Warn("read initial daemon config mtime failed", "error", modErr)
+	} else {
+		r.lastMod = mod
+	}
+	return r.current
+}
+
+// @description    Reloads global settings when modified or forced, retaining lastMod on read errors.
+//
+// syncIfChanged returns the active configuration along with whether active watchers must restart and
+// whether the configuration changed. When readSettings fails, lastMod is preserved unchanged so the
+// next poll cycle retries even if the file timestamp does not change again.
+//
+// @param           force      "when true, bypass modification-time equality checks"
+//
+// @return          cfg        *config.Settings  "current effective settings"
+//
+// @return          restarted  bool              "true when global sync settings or env vars changed"
+//
+// @return          updated    bool              "true when a new configuration snapshot was loaded"
+func (r *configReloader) syncIfChanged(force bool) (cfg *config.Settings, restarted bool, updated bool) {
+	mod, err := r.modTime()
+	if err != nil {
+		slog.Error("read daemon config mtime failed", "error", err)
+		return r.current, false, false
+	}
+	if !force && r.loaded && mod.Equal(r.lastMod) {
+		return r.current, false, false
+	}
+
+	cur, err := r.readSettings()
+	if err != nil {
+		slog.Error("read daemon config failed", "error", err)
+		return r.current, false, false
+	}
+	if cur == nil {
+		cur = &config.Settings{}
+	}
+
+	restarted = r.loaded &&
+		(config.SyncSettingsFingerprint(r.current) != config.SyncSettingsFingerprint(cur) ||
+			!envsEqual(r.current.Envs, cur.Envs))
+	r.lastMod = mod
+	r.loaded = true
+	r.current = cur
+	return cur, restarted, true
+}
+
 // @description    Runs and reconciles repository watchers against the daemon configuration.
 //
 // run reads the daemon configuration, starts the local IPC server and repository watchers, then
@@ -103,15 +199,8 @@ func (d *Daemon) run(ctx context.Context) {
 	slog.Info("start daemon service")
 	mgr := engine.NewManager()
 
-	daemonConfig, err := config.ReadGlobalSettings()
-	if err != nil {
-		panic(err)
-	}
-	lastMod, err := config.GlobalSettingsModTime()
-	if err != nil {
-		panic(err)
-	}
-	lastSettings := daemonConfig
+	reloader := newConfigReloader(config.ReadGlobalSettings, config.GlobalSettingsModTime)
+	daemonConfig := reloader.loadInitial()
 
 	reloadCh := make(chan struct{}, 1)
 	ipcHandler := &daemonIPCHandler{
@@ -135,25 +224,12 @@ func (d *Daemon) run(ctx context.Context) {
 	}
 
 	syncConfigIfChanged := func(force bool) {
-		mod, mtimeErr := config.GlobalSettingsModTime()
-		if mtimeErr != nil {
-			slog.Error("read daemon config mtime failed", "error", mtimeErr)
-			return
+		cur, restarted, updated := reloader.syncIfChanged(force)
+		if restarted {
+			slog.Info("global settings changed, restarting watchers")
+			mgr.RestartAll()
 		}
-		if force || !mod.Equal(lastMod) {
-			lastMod = mod
-			cur, readErr := config.ReadGlobalSettings()
-			if readErr != nil {
-				slog.Error("read daemon config failed", "error", readErr)
-				return
-			}
-			settingsChanged := config.SyncSettingsFingerprint(lastSettings) != config.SyncSettingsFingerprint(cur)
-			envsChanged := !envsEqual(lastSettings.Envs, cur.Envs)
-			if settingsChanged || envsChanged {
-				slog.Info("global settings changed, restarting watchers")
-				mgr.RestartAll()
-			}
-			lastSettings = cur
+		if updated {
 			daemonConfig = cur
 			ipcHandler.update(daemonConfig.Repos, daemonConfig.Envs)
 		}
