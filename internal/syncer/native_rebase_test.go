@@ -320,3 +320,102 @@ func Test_Merge3TextCapsLargeEditDistance(t *testing.T) {
 		t.Fatalf("expected conflict=true for >maxDiffEditDistance input, got merged len=%d", len(merged))
 	}
 }
+
+// @description    Verifies nativeRebase leaves HEAD and index intact when applying worktree changes fails.
+//
+// @param           t  "test handle used to create a blocked worktree target and assert rollback"
+func Test_NativeRebase_PreservesHeadOnWorktreeApplyFailure(t *testing.T) {
+	base := t.TempDir()
+	remote := filepath.Join(base, "remote.git")
+	upstreamClone := filepath.Join(base, "upstream")
+	repo := filepath.Join(base, "repo")
+
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+	}
+
+	if out, err := exec.Command("git", "init", "--bare", remote).CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare failed: %v\n%s", err, out)
+	}
+	if out, err := exec.Command("git", "clone", remote, upstreamClone).CombinedOutput(); err != nil {
+		t.Fatalf("git clone upstream failed: %v\n%s", err, out)
+	}
+	runGit(upstreamClone, "config", "user.email", "test@example.com")
+	runGit(upstreamClone, "config", "user.name", "Test User")
+	runGit(upstreamClone, "checkout", "-b", "main")
+	if err := os.WriteFile(filepath.Join(upstreamClone, "init.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(upstreamClone, "add", "init.txt")
+	runGit(upstreamClone, "commit", "-m", "initial")
+	runGit(upstreamClone, "push", "-u", "origin", "main")
+
+	if out, err := exec.Command("git", "clone", "-b", "main", remote, repo).CombinedOutput(); err != nil {
+		t.Fatalf("git clone repo failed: %v\n%s", err, out)
+	}
+
+	r, err := git.PlainOpen(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldHead, err := r.Head()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldHeadHash := oldHead.Hash()
+
+	// Advance upstream with a new file at blocked/file.txt.
+	if err := os.MkdirAll(filepath.Join(upstreamClone, "blocked"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(upstreamClone, "blocked", "file.txt"), []byte("remote\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(upstreamClone, "add", "blocked/file.txt")
+	runGit(upstreamClone, "commit", "-m", "add blocked/file.txt")
+	runGit(upstreamClone, "push", "origin", "main")
+
+	// Obstruct blocked/file.txt with a non-empty directory in the local worktree.
+	obstructingDir := filepath.Join(repo, "blocked", "file.txt")
+	if err := os.MkdirAll(obstructingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(obstructingDir, "keep"), []byte("stay"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	nb := NewNativeBackend(nil)
+	cfg := config.RepoConfig{RepoPath: repo}
+	if err := nb.Fetch(slog.Default(), cfg); err != nil {
+		t.Fatalf("Fetch failed: %v", err)
+	}
+	if err := nb.Rebase(slog.Default(), cfg); err == nil {
+		t.Fatal("expected nativeRebase to fail when blocked/file.txt is a non-empty directory")
+	}
+
+	rAfter, err := git.PlainOpen(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	headAfter, err := rAfter.Head()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if headAfter.Hash() != oldHeadHash {
+		t.Fatalf("HEAD advanced despite worktree failure: got %s, want %s", headAfter.Hash(), oldHeadHash)
+	}
+
+	idxAfter, err := rAfter.Storer.Index()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range idxAfter.Entries {
+		if entry.Name == "blocked/file.txt" {
+			t.Fatal("expected blocked/file.txt not to be written to index on failure")
+		}
+	}
+}

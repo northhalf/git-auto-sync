@@ -134,18 +134,24 @@ func nativeRebase(logger *slog.Logger, repoConfig config.RepoConfig) error {
 		return err
 	}
 
+	oldMatcher, _ := loadLFSAttrMatcherFromTree(oldHeadTree)
 	matcher, err := loadLFSAttrMatcherFromTree(newHeadTree)
 	if err != nil {
 		return err
 	}
 
-	if err := repo.Storer.SetReference(plumbing.NewHashReference(branchRefName, newHeadHash)); err != nil {
-		return err
-	}
 	if err := applyWorktreeDiff(repo, repoConfig.RepoPath, oldHeadTree, newHeadTree, matcher); err != nil {
+		_ = applyWorktreeDiff(repo, repoConfig.RepoPath, newHeadTree, oldHeadTree, oldMatcher)
 		return err
 	}
 	if err := writeIndexFromTree(repo, repoConfig.RepoPath, newHeadTree); err != nil {
+		_ = applyWorktreeDiff(repo, repoConfig.RepoPath, newHeadTree, oldHeadTree, oldMatcher)
+		_ = writeIndexFromTree(repo, repoConfig.RepoPath, oldHeadTree)
+		return err
+	}
+	if err := repo.Storer.SetReference(plumbing.NewHashReference(branchRefName, newHeadHash)); err != nil {
+		_ = applyWorktreeDiff(repo, repoConfig.RepoPath, newHeadTree, oldHeadTree, oldMatcher)
+		_ = writeIndexFromTree(repo, repoConfig.RepoPath, oldHeadTree)
 		return err
 	}
 
