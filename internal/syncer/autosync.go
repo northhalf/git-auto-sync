@@ -46,52 +46,11 @@ func alertPaused(logger *slog.Logger, operation, title, body string) {
 //
 // @return          error       "nil on success, or an error from any synchronization stage"
 func AutoSync(logger *slog.Logger, repoConfig config.RepoConfig) error {
-	logger.Debug("starting sync")
-
-	if err := checkRepoState(logger, repoConfig); err != nil {
-		alertPaused(logger, "send repo state alert failed", "Git Auto Sync - Paused", "Sync paused for - "+repoConfig.RepoPath+": "+err.Error())
-		return newSyncError(repoStateStage(err), err)
-	}
-
-	if err := ensureGitAuthor(logger, repoConfig); err != nil {
-		return newSyncError(SyncStageAuthor, err)
-	}
-
-	if err := commit(logger, repoConfig); err != nil {
-		return newSyncError(SyncStageCommit, err)
-	}
-
-	if err := fetch(logger, repoConfig); err != nil {
-		return newSyncError(SyncStageFetch, err)
-	}
-
-	state, err := resolveUpstreamState(logger, repoConfig)
-	if err != nil {
-		return newSyncError(SyncStageCompare, err)
-	}
-	logger.Info("sync state resolved", "state", state)
-
-	switch state {
-	case upstreamStateNone, upstreamStateEqual:
-		// Nothing to rebase or push: HEAD has no upstream or already matches it.
-	case upstreamStateLocalAhead:
-		if err := push(logger, repoConfig); err != nil {
-			return newSyncError(SyncStagePush, err)
-		}
-	case upstreamStateUpstreamAhead, upstreamStateDiverged:
-		if err := rebase(logger, repoConfig); err != nil {
-			if errors.Is(err, errRebaseFailed) {
-				alertPaused(logger, "send rebase conflict alert failed", "Git Auto Sync - Conflict", "Could not rebase for - "+repoConfig.RepoPath)
-			}
-			return newSyncError(SyncStageRebase, err)
-		}
-		if state == upstreamStateDiverged {
-			if err := push(logger, repoConfig); err != nil {
-				return newSyncError(SyncStagePush, err)
-			}
+	backend := getDefaultBackend()
+	if repoConfig.GitExec == config.BuiltinGitExec {
+		if _, isCLI := backend.(cliBackend); isCLI {
+			backend = NewNativeBackend(nil)
 		}
 	}
-
-	logger.Info("sync completed")
-	return nil
+	return AutoSyncWithBackend(logger, repoConfig, backend)
 }
